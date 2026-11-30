@@ -641,6 +641,26 @@ def test_security_headers_and_framing(client):
         assert h["x-frame-options"] == "DENY" and h["content-security-policy"] == "frame-ancestors 'none'", path
     h = client.get("/t1").headers  # 閲覧画面だけは埋め込みを許す
     assert "x-frame-options" not in h and "content-security-policy" not in h
+    for path in ("/input/", "/t1/", "/admin/"):  # 末尾の / の転送にも付ける
+        r = client.get(path, follow_redirects=False)
+        h = r.headers
+        assert r.status_code == 308, path
+        assert h["x-content-type-options"] == "nosniff" and h["strict-transport-security"] == "max-age=31536000", path
+        assert h["x-frame-options"] == "DENY" and h["content-security-policy"] == "frame-ancestors 'none'", path
+
+
+def test_requirements_txt_matches_lock():
+    # Docker は requirements.txt（uv.lock から書き出したもの）で入れるので、版がずれていないかを確かめる
+    import re
+    import tomllib
+    from pathlib import Path
+
+    root = Path(__file__).parent.parent
+    lock = {p["name"]: p["version"] for p in tomllib.loads((root / "uv.lock").read_text())["package"]}
+    req = dict(re.findall(r"^([a-z0-9_.-]+)==([^\s;\\]+)", (root / "requirements.txt").read_text(), re.M))
+    assert req and all(lock.get(name) == ver for name, ver in req.items()), \
+        "requirements.txt が uv.lock と合いません。uv export --no-dev --no-emit-project --frozen -o requirements.txt で作り直してください"
+    assert {"fastapi", "starlette", "uvicorn", "opentelemetry-api"} <= req.keys()
 
 
 def test_jleague_theme_selectable_and_fonts_served(client):

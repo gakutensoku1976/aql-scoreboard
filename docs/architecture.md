@@ -24,7 +24,7 @@ aql-scoreboard（AQL の2チーム戦の正誤入力・得点表示）の作り�
 | フォント | Google Fonts の BIZ UDPGothic・Saira Extra Condensed・Noto Sans JP、同梱の Inter（OFL） | BIZ UDPGothic・Saira は SportsManiax、Inter・Noto Sans JP は J.League の表示モードで使う |
 | テスト | pytest ＋ FastAPI の TestClient（httpx） | `uv run pytest` |
 | パッケージ管理 | uv（`pyproject.toml`・`uv.lock`） | |
-| 実行環境 | Docker（`python:3.12-slim`） | 本番は版を固定してインストール |
+| 実行環境 | Docker（`python:3.12-slim`） | `uv.lock` から書き出した `requirements.txt` で、間接の依存も含めて版とハッシュを固定してインストール |
 | 前段（本番） | CloudFront → nginx（コンテナ） | aql-sokuhou と同じ EC2 に同居 |
 
 ## 3. ディレクトリ構成
@@ -51,6 +51,7 @@ aql-scoreboard/
 ├── tools/              make_qr_pdf.py（QR の PDF）、loadtest.py（負荷試験）
 ├── docs/               この文書、非機能試験の記録
 ├── Dockerfile
+├── requirements.txt    Docker 用（uv.lock から書き出す。ハッシュつき）
 └── pyproject.toml / uv.lock
 ```
 
@@ -101,7 +102,7 @@ flowchart LR
 | 認証 | `hash_password`・`verify_password`・`make_token`・`check_token`・`require_input`・`require_admin` | パスワードのハッシュ、署名付きトークン、FastAPI の依存関数 |
 | 失敗回数の制限 | `client_ip`・`_throttle`・`_failed`・`_succeeded` | 「対象 × 接続元 IP」ごとに数え、5回続けて失敗したら30秒止める（メモリ上） |
 | 画面の配信 | `page` | HTML の `{{STATIC}}` を、ページの深さに合わせた相対パスに置き換えて返す |
-| 共通の処理 | `trailing_slash`・`no_cache` | 末尾の `/` を相対パスで転送。`Cache-Control: no-cache` と安全用ヘッダを付ける |
+| 共通の処理 | `trailing_slash`・`no_cache` | 末尾の `/` を相対パスで転送。`Cache-Control: no-cache` と安全用ヘッダを付ける（`no_cache` が外側なので、転送の応答にも付く） |
 | 操作 | `act`・`annotate_last`・`touch_input` | 操作の種類ごとに `game.py` を呼んで保存。判定には時刻と判定後の得点を付け、最終得点入力を更新 |
 | 試合記録 | `export_record` | 試合記録（JSON）を作る |
 

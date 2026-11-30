@@ -403,6 +403,22 @@ def page(name, static_prefix, status_code=200):
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
 
 
+# ミドルウェアは後に登録したものほど外側で動く。no_cache を後に登録し、
+# trailing_slash の転送の応答にも安全のためのヘッダが付くようにする
+@app.middleware("http")
+async def trailing_slash(request, call_next):
+    """末尾の / を外した URL へ、相対パスで転送する（/score の下でも外へ出ない）。
+    FastAPI の自動の転送は前に付くパス（/score）を落とした絶対 URL にしてしまうので使わない。"""
+    path = request.url.path
+    if path != "/" and path.endswith("/") and request.method in ("GET", "HEAD"):
+        name = path.rstrip("/").rsplit("/", 1)[-1]
+        if name:
+            n = len(path) - len(path.rstrip("/"))
+            query = f"?{request.url.query}" if request.url.query else ""
+            return RedirectResponse("../" * n + name + query, status_code=308)
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def no_cache(request, call_next):
     # 画面の更新や得点の変化がすぐ届くよう、ブラウザには毎回サーバーへ確認させる
@@ -422,20 +438,6 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 class Login(BaseModel):
     password: str = ""
-
-
-@app.middleware("http")
-async def trailing_slash(request, call_next):
-    """末尾の / を外した URL へ、相対パスで転送する（/score の下でも外へ出ない）。
-    FastAPI の自動の転送は前に付くパス（/score）を落とした絶対 URL にしてしまうので使わない。"""
-    path = request.url.path
-    if path != "/" and path.endswith("/") and request.method in ("GET", "HEAD"):
-        name = path.rstrip("/").rsplit("/", 1)[-1]
-        if name:
-            n = len(path) - len(path.rstrip("/"))
-            query = f"?{request.url.query}" if request.url.query else ""
-            return RedirectResponse("../" * n + name + query, status_code=308)
-    return await call_next(request)
 
 
 @app.get("/")

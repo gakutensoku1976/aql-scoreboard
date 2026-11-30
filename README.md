@@ -79,6 +79,12 @@ docker run -d -p 80:8000 -e ADMIN_PASSWORD=<管理者パスワード> -v aql-dat
 
 SQLite を使うため、永続ディスクのあるホスト（VM・コンテナ＋ボリューム）で1台だけ動かす。
 
+イメージには `requirements.txt`（`uv.lock` から書き出したもの）で、間接の依存も含めて版とハッシュを固定して入れる。`uv.lock` を変えたら作り直す（ずれると `uv run pytest` が失敗する）:
+
+```bash
+uv export --no-dev --no-emit-project --frozen -o requirements.txt
+```
+
 1試合版（`INPUT_PATH` を使っていた版）の DB をそのまま使うと、起動時に古い `states` / `settings` テーブルを `legacy_states` / `legacy_settings` に名前を変えて残す（新しい版では読まない）。
 
 閲覧画面の QR コード PDF は、試合ごとの URL を渡して作る:
