@@ -299,7 +299,7 @@ erDiagram
 
 | キー | 内容 |
 |---|---|
-| `aql-scoreboard-theme` | 表示モード（`light`・`dark`・`sm`）。閲覧・入力・管理者で共通 |
+| `aql-scoreboard-theme` | 表示モード（`light`・`dark`・`sm`・`jleague`）。閲覧・入力・管理者で共通 |
 | `aql-scoreboard-layout-viewer`・`-layout-input` | 並び順 `{"swap": bool, "rev": [bool, bool]}`（閲覧と入力で別々） |
 | `aql-scoreboard-fold-input` | 入力画面の設定欄の開閉 |
 | `aql-scoreboard-admin-sort` | 管理者画面の並び順（`created`・`stale`） |
