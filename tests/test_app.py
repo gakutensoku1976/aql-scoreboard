@@ -649,6 +649,21 @@ def test_security_headers_and_framing(client):
         assert h["x-frame-options"] == "DENY" and h["content-security-policy"] == "frame-ancestors 'none'", path
 
 
+def test_head_is_answered_like_get(client):
+    # 死活監視などが HEAD で確かめても 405 にならない。状態コード・ヘッダは GET と同じ
+    for path in ("/", "/input", "/manual", "/t1", "/input/t1", "/api/games/t1/state", "/static/board.css"):
+        g, h = client.get(path), client.head(path)
+        assert h.status_code == g.status_code == 200, path
+        assert h.headers["content-type"] == g.headers["content-type"], path
+        assert h.headers["x-content-type-options"] == "nosniff", path
+    assert client.head("/nothing").status_code == 404
+    assert client.head("/input/t1/api/state").status_code == 200  # ログイン済み
+    assert TestClient(client.app).head("/input/t1/api/state").status_code == 401  # 未ログインは GET と同じく 401
+    r = client.head("/input/", follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == "../input"
+    assert client.request("HEAD", "/admin/login").status_code == 405  # POST だけのルートは今までどおり
+
+
 def test_requirements_txt_matches_lock():
     # Docker は requirements.txt（uv.lock から書き出したもの）で入れるので、版がずれていないかを確かめる
     import re

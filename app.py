@@ -406,6 +406,19 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=
 # ミドルウェアは後に登録したものほど外側で動く。no_cache を後に登録し、
 # trailing_slash の転送の応答にも安全のためのヘッダが付くようにする
 @app.middleware("http")
+async def head_as_get(request, call_next):
+    """HEAD は GET と同じ処理で答える（FastAPI の GET のルートは HEAD を受けないため。死活監視などが HEAD で確かめる）。
+    ルートを選ぶ間だけ GET にし、応答を返す前に HEAD に戻す。HEAD の本文は uvicorn が送らない。"""
+    if request.method != "HEAD":
+        return await call_next(request)
+    request.scope["method"] = "GET"
+    try:
+        return await call_next(request)
+    finally:
+        request.scope["method"] = "HEAD"
+
+
+@app.middleware("http")
 async def trailing_slash(request, call_next):
     """末尾の / を外した URL へ、相対パスで転送する（/score の下でも外へ出ない）。
     FastAPI の自動の転送は前に付くパス（/score）を落とした絶対 URL にしてしまうので使わない。"""
