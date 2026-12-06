@@ -136,7 +136,7 @@ flowchart LR
 - `render`: 両チームの枠・得点・勝敗・判定の記録を描く。リーチ・封鎖・空席・直前の判定の見た目もここで付ける。
 - `poll`: 一定間隔で状態を取り、版（`version`）が変わったときだけ描き直す。401・404 のときは呼び出し元に知らせる。
 - `bindTheme`・`bindLayout`: 表示モードと並び順（左右入れ替え・枠を5→1）を端末に保存する。
-- `bindScreen`: 閲覧画面の画面構成（標準／縦長 9:16）を端末に保存し、`<html data-screen>` に反映する。縦長の見た目は `board.css` の `:root[data-screen="portrait"]` で、寸法は `--u`（9:16 の枠の幅の 1/100）の倍数。
+- `bindScreen`: 閲覧画面の画面構成（標準／縦長 9:16／横長 16:9）を端末に保存し、`<html data-screen>` に反映する。見た目は `board.css` の `:root[data-screen="portrait"]`・`"landscape"`（共通の指定は `:root:is(...)` でまとめる）で、寸法は `--u`（枠の短い辺の 1/100）の倍数。
 - `bindShot`・`shotStage`: 得点状況を画像にしてコピーする（html-to-image）。
 - `showQr`: 閲覧画面の URL の QR コードを出す（qrcode-generator）。
 
@@ -301,7 +301,7 @@ erDiagram
 | キー | 内容 |
 |---|---|
 | `aql-scoreboard-theme` | 表示モード（`light`・`dark`・`sm`・`jleague`）。閲覧・入力・管理者で共通 |
-| `aql-scoreboard-screen-viewer` | 閲覧画面の画面構成（`standard`・`portrait`） |
+| `aql-scoreboard-screen-viewer` | 閲覧画面の画面構成（`standard`・`portrait`・`landscape`） |
 | `aql-scoreboard-layout-viewer`・`-layout-input` | 並び順 `{"swap": bool, "rev": [bool, bool]}`（閲覧と入力で別々） |
 | `aql-scoreboard-fold-input` | 入力画面の設定欄の開閉 |
 | `aql-scoreboard-admin-sort` | 管理者画面の並び順（`created`・`stale`） |

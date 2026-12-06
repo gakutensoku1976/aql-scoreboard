@@ -26,7 +26,7 @@
             <label><input type="checkbox" data-layout="rev1"> <span class="lname" data-t="1">チーム2</span>の枠を5→1</label>
             <hr>
             <label class="theme">表示モード <select id="theme"><option value="light">ライト</option><option value="dark">ダーク</option><option value="sm">SportsManiax</option><option value="jleague">J.League</option></select></label>
-            <label class="theme">画面構成 <select id="screen"><option value="standard">標準</option><option value="portrait">縦長（9:16）</option></select></label>
+            <label class="theme">画面構成 <select id="screen"><option value="standard">標準</option><option value="portrait">縦長（9:16）</option><option value="landscape">横長（16:9）</option></select></label>
             <span class="note">設定はこの端末だけに保存されます</span>
             <hr>
             <button id="qr" type="button">QRコードを表示</button>
@@ -49,7 +49,7 @@
 <script>
   const root = document.getElementById("root");
   Board.bindTheme(document.getElementById("theme"));
-  // 画面構成（標準／縦長 9:16）。縦長ではチームを上下に並べるので、入れ替えの文言も「上下」にする
+  // 画面構成（標準／縦長 9:16／横長 16:9）。縦長ではチームを上下に並べるので、入れ替えの文言も「上下」にする
   const swapDir = document.getElementById("swapdir");
   Board.bindScreen(document.getElementById("screen"), (v) => { swapDir.textContent = v === "portrait" ? "上下" : "左右"; });
   Board.bindLayout(document.getElementById("layout"), "aql-scoreboard-layout-viewer");

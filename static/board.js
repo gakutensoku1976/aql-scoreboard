@@ -131,13 +131,13 @@ const Board = (() => {
     };
   }
 
-  // 画面構成（standard＝標準／portrait＝縦長 9:16。閲覧画面だけ）。端末ごとに保存し、<html data-screen> に反映する。
+  // 画面構成（standard＝標準／portrait＝縦長 9:16／landscape＝横長 16:9。閲覧画面だけ）。端末ごとに保存し、<html data-screen> に反映する。
   // onApply(value) は読み込み時と切り替えのたびに呼ぶ
   const SCREEN_KEY = "aql-scoreboard-screen-viewer";
   function bindScreen(select, onApply) {
     let saved = null;
     try { saved = localStorage.getItem(SCREEN_KEY); } catch {}
-    select.value = saved === "portrait" ? "portrait" : "standard";
+    select.value = saved === "portrait" || saved === "landscape" ? saved : "standard";
     const apply = () => {
       document.documentElement.dataset.screen = select.value;
       if (onApply) onApply(select.value);

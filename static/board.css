@@ -253,46 +253,64 @@ header.bar .hright { display: flex; align-items: center; gap: 12px; }
 :root[data-theme="jleague"] select, :root[data-theme="jleague"] textarea { font-family: var(--f-body); }
 :root[data-theme="jleague"] .slot > .no { border-radius: 0; }
 
-/* ===== 画面構成「縦長（9:16）」（閲覧画面の「☰」メニュー。<html data-screen="portrait">） =====
-   フルHD を縦にした 1080×1920 の表示器向け。チームを上下に並べ、画面の高さいっぱいに広げて文字を大きくする。
-   寸法は --u（9:16 の枠の幅の 1/100。1080×1920 なら 10.8px）の倍数で決め、画面の大きさに比例させる。
-   画面が 9:16 より横長なら 9:16 の幅で中央に置き、縦長（スマートフォンなど）なら余る高さをチームの枠に配る。
-   表示モード（色・書体）とは独立に組み合わせられる */
+/* ===== 画面構成「縦長（9:16）」「横長（16:9）」（閲覧画面の「☰」メニュー。<html data-screen="portrait" / "landscape">） =====
+   縦長はフルHD を縦にした 1080×1920 の表示器向けでチームを上下に、横長は 1920×1080 向けでチームを左右に並べる。
+   どちらも画面の高さいっぱいに広げて文字を大きくする。
+   寸法は --u（9:16・16:9 の枠の短い辺の 1/100。フルHD なら 10.8px）の倍数で決め、画面の大きさに比例させる。
+   画面の比率が合わないときは、9:16（16:9）の枠を中央に置くか、余る長さをチームの枠に配る。
+   表示モード（色・書体）とは独立に組み合わせられる。下の共通の指定のあとに、縦長・横長それぞれの指定を置く */
+/* 縦長（9:16）：--u は枠の幅の 1/100 */
 :root[data-screen="portrait"] { --u: calc(min(100vw, 100vh * 9 / 16) / 100); }
 @supports (height: 100dvh) { :root[data-screen="portrait"] { --u: calc(min(100vw, 100dvh * 9 / 16) / 100); } }
-:root[data-screen="portrait"] .wrap { max-width: none; width: calc(var(--u) * 100); height: 100vh; height: 100dvh; margin: 0 auto;
+:root[data-screen="portrait"] .wrap { width: calc(var(--u) * 100); }
+:root[data-screen="portrait"] .teams { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+/* 横長（16:9）：--u は枠の高さの 1/100。チームを左右に並べるので、枠の幅は縦長の約0.8倍。名前・枠の数字を少し小さくする */
+:root[data-screen="landscape"] { --u: calc(min(100vh, 100vw * 9 / 16) / 100); }
+@supports (height: 100dvh) { :root[data-screen="landscape"] { --u: calc(min(100dvh, 100vw * 9 / 16) / 100); } }
+:root[data-screen="landscape"] .wrap { width: calc(var(--u) * 100 * 16 / 9); }
+:root[data-screen="landscape"] .teams { grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); }
+/* 共通 */
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .wrap { max-width: none; height: 100vh; height: 100dvh; margin: 0 auto;
   padding: calc(var(--u) * 2.4); display: flex; flex-direction: column; }
-:root[data-screen="portrait"] #capture { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-:root[data-screen="portrait"] header.bar { margin-bottom: calc(var(--u) * 1.8); gap: calc(var(--u) * 2); }
-:root[data-screen="portrait"] header.bar h1 { font-size: calc(var(--u) * 3.6); }
-:root[data-screen="portrait"] header.bar h1.has-title { font-size: calc(var(--u) * 5.2); line-height: 1.25; }
-:root[data-screen="portrait"] .qcount { font-size: calc(var(--u) * 3.6); white-space: nowrap; }
-:root[data-screen="portrait"] header.bar .qcount b { font-size: calc(var(--u) * 6.4); }
-:root[data-screen="portrait"] .banner { font-size: calc(var(--u) * 5); padding: calc(var(--u) * 1.8) calc(var(--u) * 2.4); margin-bottom: calc(var(--u) * 1.8); }
-:root[data-screen="portrait"] .teams { flex: 1; min-height: 0; grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; gap: calc(var(--u) * 2.4); }
-:root[data-screen="portrait"] .team { display: flex; flex-direction: column; min-height: 0; padding: calc(var(--u) * 2.4); border-top-width: calc(var(--u) * 1.2); }
-:root[data-screen="portrait"] .team.win { box-shadow: 0 0 0 calc(var(--u) * .8) var(--tc); }
-:root[data-screen="portrait"] .thead { margin-bottom: calc(var(--u) * 1.6); gap: calc(var(--u) * 2); }
-:root[data-screen="portrait"] .tname { font-size: calc(var(--u) * 6.6); line-height: 1.2; gap: calc(var(--u) * 2); }
-:root[data-screen="portrait"] .tname .emblem { height: calc(var(--u) * 12); max-width: calc(var(--u) * 20); }
-:root[data-screen="portrait"] .tscore { font-size: calc(var(--u) * 22); }
-:root[data-screen="portrait"] .tscore small { font-size: calc(var(--u) * 5); margin-left: calc(var(--u) * .4); }
-:root[data-screen="portrait"] .tscore small.target { font-size: calc(var(--u) * 8); }
-:root[data-screen="portrait"] .seats { flex: 1; min-height: 0; gap: calc(var(--u) * 1.6); grid-template-rows: minmax(0, 1fr); }
-:root[data-screen="portrait"] .slot { min-height: 0; }
-:root[data-screen="portrait"] .slot > .no { font-size: calc(var(--u) * 3.8); margin-bottom: calc(var(--u) * .8); }
-:root[data-screen="portrait"] .seat { display: flex; flex-direction: column; justify-content: center; min-height: 0; overflow: hidden; padding: calc(var(--u) * 1.2) calc(var(--u) * .8); }
-:root[data-screen="portrait"] .seat .pnames { font-size: calc(var(--u) * 3.2); margin-bottom: calc(var(--u) * .6); }
-:root[data-screen="portrait"] .seat .pt { font-size: calc(var(--u) * 13); line-height: 1.05; }
-:root[data-screen="portrait"] .seat .x { flex: none; height: calc(var(--u) * 5.6); font-size: calc(var(--u) * 4.8); line-height: 1.15; }
-:root[data-screen="portrait"] .seat.reach { box-shadow: inset 0 0 0 calc(var(--u) * .5) var(--reach); }
-:root[data-screen="portrait"][data-theme="jleague"] .seat.reach { box-shadow: none; }
-:root[data-screen="portrait"] .seat.locked { background: repeating-linear-gradient(135deg, var(--lock-soft) 0 calc(var(--u) * 1.6), var(--panel) calc(var(--u) * 1.6) calc(var(--u) * 3.2)); }
-:root[data-screen="portrait"] .slot.last > .seat { outline-width: calc(var(--u) * .6); outline-offset: calc(var(--u) * .4); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) #capture { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) header.bar { margin-bottom: calc(var(--u) * 1.8); gap: calc(var(--u) * 2); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) header.bar h1 { font-size: calc(var(--u) * 3.6); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) header.bar h1.has-title { font-size: calc(var(--u) * 5.2); line-height: 1.25; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .qcount { font-size: calc(var(--u) * 3.6); white-space: nowrap; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) header.bar .qcount b { font-size: calc(var(--u) * 6.4); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .banner { font-size: calc(var(--u) * 5); padding: calc(var(--u) * 1.8) calc(var(--u) * 2.4); margin-bottom: calc(var(--u) * 1.8); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .teams { flex: 1; min-height: 0; gap: calc(var(--u) * 2.4); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .team { display: flex; flex-direction: column; min-height: 0; padding: calc(var(--u) * 2.4); border-top-width: calc(var(--u) * 1.2); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .team.win { box-shadow: 0 0 0 calc(var(--u) * .8) var(--tc); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .thead { margin-bottom: calc(var(--u) * 1.6); gap: calc(var(--u) * 2); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .tname { font-size: calc(var(--u) * 6.6); line-height: 1.2; gap: calc(var(--u) * 2); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .tname .emblem { height: calc(var(--u) * 12); max-width: calc(var(--u) * 20); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .tscore { font-size: calc(var(--u) * 22); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .tscore small { font-size: calc(var(--u) * 5); margin-left: calc(var(--u) * .4); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .tscore small.target { font-size: calc(var(--u) * 8); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seats { flex: 1; min-height: 0; gap: calc(var(--u) * 1.6); grid-template-rows: minmax(0, 1fr); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .slot { min-height: 0; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .slot > .no { font-size: calc(var(--u) * 3.8); margin-bottom: calc(var(--u) * .8); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat { display: flex; flex-direction: column; justify-content: center; min-height: 0; overflow: hidden; padding: calc(var(--u) * 1.2) calc(var(--u) * .8); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .pnames { font-size: calc(var(--u) * 3.2); margin-bottom: calc(var(--u) * .6); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .pt { font-size: calc(var(--u) * 13); line-height: 1.05; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .x { flex: none; height: calc(var(--u) * 5.6); font-size: calc(var(--u) * 4.8); line-height: 1.15; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat.reach { box-shadow: inset 0 0 0 calc(var(--u) * .5) var(--reach); }
+:root:is([data-screen="portrait"], [data-screen="landscape"])[data-theme="jleague"] .seat.reach { box-shadow: none; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat.locked { background: repeating-linear-gradient(135deg, var(--lock-soft) 0 calc(var(--u) * 1.6), var(--panel) calc(var(--u) * 1.6) calc(var(--u) * 3.2)); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .slot.last > .seat { outline-width: calc(var(--u) * .6); outline-offset: calc(var(--u) * .4); }
 /* 判定の記録（表示する設定のとき）は下に1行だけ。新しい順なので左端が最新 */
-:root[data-screen="portrait"] .log { flex: none; overflow: hidden; margin-top: calc(var(--u) * 1.8); padding: calc(var(--u) * 1) calc(var(--u) * 2); }
-:root[data-screen="portrait"] .log h2 { font-size: calc(var(--u) * 2.6); margin-bottom: calc(var(--u) * .6); }
-:root[data-screen="portrait"] .log ol { gap: calc(var(--u) * .8); flex-wrap: nowrap; overflow: hidden; }
-:root[data-screen="portrait"] .log li { flex: none; white-space: nowrap; font-size: calc(var(--u) * 3); padding: calc(var(--u) * .2) calc(var(--u) * 1); }
-:root[data-screen="portrait"] .vfoot { flex: none; margin-top: calc(var(--u) * 1); font-size: calc(var(--u) * 2.2); }
-:root[data-screen="portrait"] .vfoot .foot { font-size: inherit; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .log { flex: none; overflow: hidden; margin-top: calc(var(--u) * 1.8); padding: calc(var(--u) * 1) calc(var(--u) * 2); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .log h2 { font-size: calc(var(--u) * 2.6); margin-bottom: calc(var(--u) * .6); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .log ol { gap: calc(var(--u) * .8); flex-wrap: nowrap; overflow: hidden; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .log li { flex: none; white-space: nowrap; font-size: calc(var(--u) * 3); padding: calc(var(--u) * .2) calc(var(--u) * 1); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .vfoot { flex: none; margin-top: calc(var(--u) * 1); font-size: calc(var(--u) * 2.2); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .vfoot .foot { font-size: inherit; }
+:root[data-screen="landscape"] .tname { font-size: calc(var(--u) * 5.4); }
+:root[data-screen="landscape"] .tname .emblem { height: calc(var(--u) * 10); max-width: calc(var(--u) * 16); }
+:root[data-screen="landscape"] .tscore { font-size: calc(var(--u) * 20); }
+:root[data-screen="landscape"] .tscore small.target { font-size: calc(var(--u) * 7); }
+:root[data-screen="landscape"] .slot > .no { font-size: calc(var(--u) * 3.4); }
+:root[data-screen="landscape"] .seat .pnames { font-size: calc(var(--u) * 2.8); }
+:root[data-screen="landscape"] .seat .pt { font-size: calc(var(--u) * 12); }
+:root[data-screen="landscape"] .seat .x { font-size: calc(var(--u) * 4.4); }
