@@ -335,6 +335,6 @@ header.bar .hright { display: flex; align-items: center; gap: 12px; }
 :root:is([data-screen="portrait"], [data-screen="landscape"]) .seat { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr auto;
   grid-template-areas: "names pt" "x pt"; align-items: center; column-gap: calc(var(--u) * 1); text-align: left;
   padding: calc(var(--u) * 5.4) calc(var(--u) * 1.4) calc(var(--u) * 1) calc(var(--u) * 1.4); }
-:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .pnames { grid-area: names; align-self: center; font-size: calc(var(--u) * 3); margin: 0; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .pnames { grid-area: names; align-self: center; text-align: center; font-size: calc(var(--u) * 3); margin: 0; }
 :root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .pt { grid-area: pt; font-size: calc(var(--u) * 17); line-height: 1; align-self: center; margin-top: calc(var(--u) * -4.4); }
-:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .x { grid-area: x; font-size: calc(var(--u) * 4.4); height: calc(var(--u) * 5); letter-spacing: .05em; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .x { grid-area: x; text-align: center; font-size: calc(var(--u) * 4.4); height: calc(var(--u) * 5); letter-spacing: .05em; }
