@@ -44,11 +44,11 @@
     <button id="rename">試合名・チーム名を変更</button>
     <div class="emblems">
       <div class="erow"><label for="e0"><span class="lname" data-t="0">チーム1</span> のエンブレム</label>
-        <input id="e0" type="url" inputmode="url" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://…/emblem.png"><img class="eprev" id="ep0" alt=""></div>
+        <input id="e0" type="url" inputmode="url" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://…（画像の URL）"><img class="eprev" id="ep0" alt=""></div>
       <div class="erow"><label for="e1"><span class="lname" data-t="1">チーム2</span> のエンブレム</label>
-        <input id="e1" type="url" inputmode="url" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://…/emblem.png"><img class="eprev" id="ep1" alt=""></div>
+        <input id="e1" type="url" inputmode="url" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://…（画像の URL）"><img class="eprev" id="ep1" alt=""></div>
       <button id="emblems">エンブレムを変更</button>
-      <span class="note">チーム名の左に出す学章などの画像の URL。https で始まる png・jpg・bmp・svg の URL を入れます。空欄にするとエンブレムを消します。</span>
+      <span class="note">チーム名の左に出す学章などの画像の URL。https で始まる画像の URL を入れます（.png などで終わらない URL も使えます。画像として読み込めないときは保存しません）。空欄にするとエンブレムを消します。</span>
     </div>
   </div>
   </details>
@@ -352,8 +352,28 @@
     if (/^https:\/\/\S+$/i.test(url)) { img.referrerPolicy = "no-referrer"; img.src = url; } else img.removeAttribute("src");
   }
   for (const i of [0, 1]) document.getElementById("e" + i).addEventListener("input", () => { emblemDirty = true; previewEmblem(i); });
+  // URL の拡張子は問わず、このブラウザで画像として読み込めるか（中身が画像か）を確かめてから保存する（最大10秒待つ）
+  function loadsAsImage(url) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      const done = (ok) => { clearTimeout(timer); img.onload = img.onerror = null; resolve(ok); };
+      const timer = setTimeout(() => done(false), 10000);
+      img.onload = () => done(img.naturalWidth > 0);
+      img.onerror = () => done(false);
+      img.referrerPolicy = "no-referrer";
+      img.src = url;
+    });
+  }
   document.getElementById("emblems").onclick = async () => {
-    const ok = await send({ type: "emblems", emblems: [0, 1].map((i) => document.getElementById("e" + i).value) });
+    const urls = [0, 1].map((i) => document.getElementById("e" + i).value.trim());
+    for (const i of [0, 1]) {
+      if (!urls[i] || !/^https:\/\/\S+$/i.test(urls[i])) continue;  // 空欄・https 以外はサーバーの確認に任せる
+      if (!(await loadsAsImage(urls[i]))) {
+        warn(`${current ? current.teams[i].name : `チーム${i + 1}`}のエンブレムを画像として読み込めませんでした。URL を確かめてください`);
+        return;
+      }
+    }
+    const ok = await send({ type: "emblems", emblems: urls });
     if (ok) emblemDirty = false;
   };
   document.getElementById("rename").onclick = () =>

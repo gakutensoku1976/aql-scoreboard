@@ -339,7 +339,10 @@ def test_emblems_set_validate_and_view():
     for ext in ("jpg", "jpeg", "bmp"):
         game.check_emblem(f"https://example.com/e.{ext}")
     assert game.emblems_of(game.set_emblems(st, ["", "  "])) == ["", ""]  # 空欄で消す
-    for bad in ("http://example.com/a.png", "javascript:alert(1)//a.png", "https://example.com/a.gif",
+    # 拡張子のない URL も受け付ける（画像かどうかは入力画面のブラウザで確かめる）
+    assert game.check_emblem("https://nagoya.fureai-cloud.jp/_view/koyo-h/image/get/761/673/1/0") == \
+        "https://nagoya.fureai-cloud.jp/_view/koyo-h/image/get/761/673/1/0"
+    for bad in ("http://example.com/a.png", "javascript:alert(1)//a.png",
                 "https:///a.png", "https://example.com/a b.png", "data:image/png;base64,AAAA",
                 "https://example.com/" + "a" * 2050 + ".png"):
         with pytest.raises(game.RuleError):

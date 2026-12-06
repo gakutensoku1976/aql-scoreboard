@@ -29,7 +29,6 @@ def empty_roster():
 
 TITLE_MAX = 40
 EMBLEM_MAX = 2048
-EMBLEM_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".svg")
 
 
 def new_state(names=("チームA", "チームB"), max_questions=40, rosters=None, title="",
@@ -169,8 +168,9 @@ def rename(state, names, title=None):
 
 def check_emblem(url):
     """エンブレム画像の URL を確かめて整えた値を返す。空欄は「なし」。
-    https の png・jpg・jpeg・bmp・svg だけを受け付ける（画面は https なので http の画像は読み込めない。
-    javascript: などの URL も、この確認で断る）。"""
+    https の URL だけを受け付ける（画面は https なので http の画像は読み込めない。javascript: などの URL も、この確認で断る）。
+    拡張子は問わない（/image/get/761/... のような URL もある）。画像として読み込めるかは入力画面のブラウザで確かめ、
+    閲覧画面でも読み込めなければ表示しない。サーバーからは取りに行かない（内部への接続に悪用されないように）"""
     url = (url or "").strip()
     if not url:
         return ""
@@ -179,8 +179,6 @@ def check_emblem(url):
     parts = urlsplit(url)
     if parts.scheme.lower() != "https" or not parts.netloc or any(c.isspace() for c in url):
         raise RuleError("エンブレムの URL は https:// で始まる画像の URL にしてください")
-    if not parts.path.lower().endswith(EMBLEM_EXTS):
-        raise RuleError("エンブレムは png・jpg・bmp・svg の画像の URL にしてください（URL が .png などで終わるもの）")
     return url
 
 

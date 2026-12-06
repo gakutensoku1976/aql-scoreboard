@@ -241,7 +241,7 @@ erDiagram
 | 項目 | 型 | 意味 |
 |---|---|---|
 | `teams[]` | 2要素 | 0 が左（チーム1）、1 が右（チーム2） |
-| `teams[].emblem` | str | エンブレム画像の URL（https の png・jpg・jpeg・bmp・svg。空欄はなし） |
+| `teams[].emblem` | str | エンブレム画像の URL（https の URL。拡張子は問わず、画像として読み込めるかは入力画面で確かめる。空欄はなし） |
 | `teams[].seats[]` | 5要素 | 枠1〜5（`seat` は 0 始まり） |
 | `seats[].score` | int | 枠の得点（1から） |
 | `seats[].cross` | int | × の数（2で封鎖） |
