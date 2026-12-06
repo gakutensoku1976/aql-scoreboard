@@ -310,23 +310,23 @@ header.bar .hright { display: flex; align-items: center; gap: 12px; }
 :root[data-screen="landscape"] .tname .emblem { height: calc(var(--u) * 10); max-width: calc(var(--u) * 16); }
 :root[data-screen="landscape"] .tscore { font-size: calc(var(--u) * 20); }
 :root[data-screen="landscape"] .tscore small.target { font-size: calc(var(--u) * 7); }
-/* 横長の枠は「上3つ・下2つ」に並べる（縦の余白を詰め、枠を横に広くして数字を大きくする）。
+/* 縦長・横長とも、枠は「上3つ・下2つ」に並べる（縦の余白を詰め、枠を横に広くして数字を大きくする）。
    順番はジグザグで、上段が 1・3・5、下段が 2・4（下段は半枠ずらして上段の間に置く）。
    並びの設定（5→1）は DOM の順なので、そのときは上段が 5・3・1、下段が 4・2 になる */
-:root[data-screen="landscape"] .seats { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
-:root[data-screen="landscape"] .slot { position: relative; grid-row: 1; }
-:root[data-screen="landscape"] .slot:nth-child(1) { grid-column: 1 / span 2; }
-:root[data-screen="landscape"] .slot:nth-child(2) { grid-column: 2 / span 2; grid-row: 2; }
-:root[data-screen="landscape"] .slot:nth-child(3) { grid-column: 3 / span 2; }
-:root[data-screen="landscape"] .slot:nth-child(4) { grid-column: 4 / span 2; grid-row: 2; }
-:root[data-screen="landscape"] .slot:nth-child(5) { grid-column: 5 / span 2; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seats { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .slot { position: relative; grid-row: 1; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .slot:nth-child(1) { grid-column: 1 / span 2; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .slot:nth-child(2) { grid-column: 2 / span 2; grid-row: 2; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .slot:nth-child(3) { grid-column: 3 / span 2; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .slot:nth-child(4) { grid-column: 4 / span 2; grid-row: 2; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .slot:nth-child(5) { grid-column: 5 / span 2; }
 /* 枠番は枠の左上に重ねる（枠の上に行を取らない） */
-:root[data-screen="landscape"] .slot > .no { position: absolute; z-index: 1; left: calc(var(--u) * 1); top: calc(var(--u) * .8); margin: 0;
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .slot > .no { position: absolute; z-index: 1; left: calc(var(--u) * 1); top: calc(var(--u) * .8); margin: 0;
   font-size: calc(var(--u) * 3.4); line-height: 1.3; }
 /* 枠の中は左に名前と×、右に得点 */
-:root[data-screen="landscape"] .seat { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr auto;
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr auto;
   grid-template-areas: "names pt" "x pt"; align-items: center; column-gap: calc(var(--u) * 1); text-align: left;
   padding: calc(var(--u) * 5.4) calc(var(--u) * 1.4) calc(var(--u) * 1) calc(var(--u) * 1.4); }
-:root[data-screen="landscape"] .seat .pnames { grid-area: names; align-self: center; font-size: calc(var(--u) * 3); margin: 0; }
-:root[data-screen="landscape"] .seat .pt { grid-area: pt; font-size: calc(var(--u) * 17); line-height: 1; align-self: center; margin-top: calc(var(--u) * -4.4); }
-:root[data-screen="landscape"] .seat .x { grid-area: x; font-size: calc(var(--u) * 4.4); height: calc(var(--u) * 5); letter-spacing: .05em; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .pnames { grid-area: names; align-self: center; font-size: calc(var(--u) * 3); margin: 0; }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .pt { grid-area: pt; font-size: calc(var(--u) * 17); line-height: 1; align-self: center; margin-top: calc(var(--u) * -4.4); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .seat .x { grid-area: x; font-size: calc(var(--u) * 4.4); height: calc(var(--u) * 5); letter-spacing: .05em; }
