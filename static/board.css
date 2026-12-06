@@ -49,6 +49,9 @@ header.bar h1 { font-size: 15px; font-weight: 600; margin: 0; color: var(--muted
 [hidden] { display: none !important; }
 .banner { display: none; margin-bottom: 12px; padding: 12px 16px; border-radius: var(--radius); background: var(--ink); color: var(--bg); font-weight: 700; text-align: center; font-size: 18px; }
 .banner.show { display: block; }
+/* 勝利の表示は、勝ったチームの枠の色で塗る（文字は枠の地の色） */
+.banner[data-w="0"] { background: var(--team0); color: var(--panel); }
+.banner[data-w="1"] { background: var(--team1); color: var(--panel); }
 .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 720px) { .teams { grid-template-columns: 1fr; } }
 .team { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; border-top: 6px solid var(--tc); }
@@ -113,6 +116,8 @@ header.bar h1.has-title { font-size: 19px; font-weight: 700; color: var(--ink); 
   :root[data-theme="sm"] header.bar .qcount b { font-size: 24px; }
 }
 :root[data-theme="sm"] .banner { background: var(--brand-red); color: #000; }
+:root[data-theme="sm"] .banner[data-w="0"] { background: var(--team0); }
+:root[data-theme="sm"] .banner[data-w="1"] { background: var(--team1); }
 :root[data-theme="sm"] .team { border: 2px solid var(--tc); border-top-width: 6px; }
 :root[data-theme="sm"] .tscore { font-weight: 700; font-size: 64px; }
 :root[data-theme="sm"] .tscore small { font-family: var(--f-body); }
@@ -233,6 +238,9 @@ header.bar .hright { display: flex; align-items: center; gap: 12px; }
 /* 直前の ○・× は外側の線と記号つきの枠番（○ と × は記号で区別する） */
 :root[data-theme="jleague"] .slot.last { --lc: var(--tc); }
 :root[data-theme="jleague"] .banner { font-weight: 900; }
+/* 勝利の表示はチームの基調に合わせる（チーム1 は黒地に白、チーム2 は白地に黒の枠線） */
+:root[data-theme="jleague"] .banner[data-w="0"] { background: var(--jl-black); color: var(--jl-white); }
+:root[data-theme="jleague"] .banner[data-w="1"] { background: var(--jl-white); color: var(--jl-black); border: 3px solid var(--jl-black); }
 :root[data-theme="jleague"] .log { border: 2px solid var(--jl-black); }
 :root[data-theme="jleague"] .log li { background: var(--jl-grey-light); }
 :root[data-theme="jleague"] .menu-panel { box-shadow: none; border: 2px solid var(--jl-black); }

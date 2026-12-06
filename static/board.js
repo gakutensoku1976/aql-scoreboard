@@ -75,7 +75,9 @@ const Board = (() => {
     if (res) {
       banner.textContent = res.winner === null ? `引き分け（${res.reason}）` : `${s.teams[res.winner].name} の勝利（${res.reason}）`;
       banner.classList.add("show");
-    } else banner.classList.remove("show");
+      // 勝ったチームの色で塗る（引き分けは data-w なし＝従来の色）
+      if (res.winner === null) delete banner.dataset.w; else banner.dataset.w = res.winner;
+    } else { banner.classList.remove("show"); delete banner.dataset.w; }
     root.querySelector(".teams").innerHTML = (layout.swap ? [1, 0] : [0, 1])
       .map((i) => teamHtml(s.teams[i], i, res, controls, s.custom_target, s.last)).join("");
     for (const img of root.querySelectorAll(".teams img.emblem")) img.onerror = () => img.remove();

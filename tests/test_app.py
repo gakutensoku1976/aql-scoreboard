@@ -688,6 +688,12 @@ def test_jleague_theme_selectable_and_fonts_served(client):
     assert "Noto+Sans+JP" in client.get("/t1").text
 
 
+def test_win_banner_uses_winning_team_color(client):
+    css = client.get("/static/board.css").text
+    assert '.banner[data-w="0"] { background: var(--team0)' in css and '.banner[data-w="1"] { background: var(--team1)' in css
+    assert "banner.dataset.w = res.winner" in client.get("/static/board.js").text
+
+
 def test_viewer_has_portrait_and_landscape_screen_options(client):
     html = client.get("/t1").text
     assert '<option value="portrait">縦長（9:16）</option>' in html and 'id="screen"' in html
