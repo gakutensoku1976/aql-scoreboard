@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AQL 得点状況</title>
 <link rel="icon" href="data:,">
-<script>try{var t=localStorage.getItem("aql-scoreboard-theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
+<script>try{var t=localStorage.getItem("aql-scoreboard-theme");if(t)document.documentElement.dataset.theme=t;var c=localStorage.getItem("aql-scoreboard-screen-viewer");if(c)document.documentElement.dataset.screen=c;}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Saira+Extra+Condensed:wght@500;700&family=Noto+Sans+JP:wght@500;700;900&display=swap">
@@ -21,11 +21,12 @@
           <div class="menu-panel" id="layout">
             <button id="shot" type="button">画像をコピー</button>
             <hr>
-            <label><input type="checkbox" data-layout="swap"> チームの左右を入れ替え</label>
+            <label><input type="checkbox" data-layout="swap"> チームの<span id="swapdir">左右</span>を入れ替え</label>
             <label><input type="checkbox" data-layout="rev0"> <span class="lname" data-t="0">チーム1</span>の枠を5→1</label>
             <label><input type="checkbox" data-layout="rev1"> <span class="lname" data-t="1">チーム2</span>の枠を5→1</label>
             <hr>
             <label class="theme">表示モード <select id="theme"><option value="light">ライト</option><option value="dark">ダーク</option><option value="sm">SportsManiax</option><option value="jleague">J.League</option></select></label>
+            <label class="theme">画面構成 <select id="screen"><option value="standard">標準</option><option value="portrait">縦長（9:16）</option></select></label>
             <span class="note">設定はこの端末だけに保存されます</span>
             <hr>
             <button id="qr" type="button">QRコードを表示</button>
@@ -48,6 +49,9 @@
 <script>
   const root = document.getElementById("root");
   Board.bindTheme(document.getElementById("theme"));
+  // 画面構成（標準／縦長 9:16）。縦長ではチームを上下に並べるので、入れ替えの文言も「上下」にする
+  const swapDir = document.getElementById("swapdir");
+  Board.bindScreen(document.getElementById("screen"), (v) => { swapDir.textContent = v === "portrait" ? "上下" : "左右"; });
   Board.bindLayout(document.getElementById("layout"), "aql-scoreboard-layout-viewer");
   const h1 = root.querySelector("h1");
   // 試合IDは URL の最後の部分（/score/<ID>）

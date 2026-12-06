@@ -21,7 +21,7 @@ const Board = (() => {
     const lastCls = last ? ` last ${last === "correct" ? "ok" : "ng"}` : "";
     const no = last ? `${i + 1}<span class="mk">${last === "correct" ? "○" : "×"}</span>` : `${i + 1}`;
     return `<div class="slot${lastCls}"><div class="no">${no}</div><div class="${cls}" data-t="${t}" data-s="${i}">${names}` +
-      `<div class="pt">${seat.score}</div><div class="x">${x}</div>${btns}</div></div>`;
+      `<div class="pt"><i>${seat.score}</i></div><div class="x">${x}</div>${btns}</div></div>`;
   }
 
   // 並びを変えても枠番・入力先は本来の枠のまま（data-s は本来の番号）
@@ -51,9 +51,9 @@ const Board = (() => {
     return items.length ? items.join("") : "<li>まだ記録がありません</li>";
   }
 
-  // 枠の幅に入りきらない名前は、文字の高さを保ったまま横方向に縮めて収める
+  // 枠の幅に入りきらない名前（と縦長の画面構成での大きな得点）は、文字の高さを保ったまま横方向に縮めて収める
   function fitNames(root) {
-    for (const el of root.querySelectorAll(".pnames i")) {
+    for (const el of root.querySelectorAll(".pnames i, .seat .pt i")) {
       el.style.transform = "";
       const avail = el.parentElement.clientWidth, w = el.offsetWidth;
       if (w > avail && avail > 0) el.style.transform = `scaleX(${(avail / w).toFixed(3)})`;
@@ -129,6 +129,25 @@ const Board = (() => {
       document.documentElement.dataset.theme = select.value;
       try { localStorage.setItem(THEME_KEY, select.value); } catch {}
     };
+  }
+
+  // 画面構成（standard＝標準／portrait＝縦長 9:16。閲覧画面だけ）。端末ごとに保存し、<html data-screen> に反映する。
+  // onApply(value) は読み込み時と切り替えのたびに呼ぶ
+  const SCREEN_KEY = "aql-scoreboard-screen-viewer";
+  function bindScreen(select, onApply) {
+    let saved = null;
+    try { saved = localStorage.getItem(SCREEN_KEY); } catch {}
+    select.value = saved === "portrait" ? "portrait" : "standard";
+    const apply = () => {
+      document.documentElement.dataset.screen = select.value;
+      if (onApply) onApply(select.value);
+      if (lastRender) fitNames(lastRender[0]);
+    };
+    select.onchange = () => {
+      try { localStorage.setItem(SCREEN_KEY, select.value); } catch {}
+      apply();
+    };
+    apply();
   }
 
   // 並びの設定欄（data-layout="swap" / "rev0" / "rev1" のチェック）を key で端末に保存する
@@ -258,5 +277,5 @@ const Board = (() => {
     qrDlg.showModal();
   }
 
-  return { render, poll, esc, bindTheme, bindLayout, bindShot, shotStage, showQr };
+  return { render, poll, esc, bindTheme, bindScreen, bindLayout, bindShot, shotStage, showQr };
 })();

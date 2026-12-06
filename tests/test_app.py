@@ -688,6 +688,16 @@ def test_jleague_theme_selectable_and_fonts_served(client):
     assert "Noto+Sans+JP" in client.get("/t1").text
 
 
+def test_viewer_has_portrait_screen_option(client):
+    html = client.get("/t1").text
+    assert '<option value="portrait">縦長（9:16）</option>' in html and 'id="screen"' in html
+    assert 'aql-scoreboard-screen-viewer' in html  # 読み込み前に端末の設定を当てる
+    assert 'id="screen"' not in client.get("/input/t1").text  # 閲覧画面だけ
+    css = client.get("/static/board.css").text
+    assert ':root[data-screen="portrait"] .teams' in css
+    assert "bindScreen" in client.get("/static/board.js").text
+
+
 def test_emblems_action_reset_undo_export(client):
     url = "https://example.com/crest.svg"
     r = post(client, type="emblems", emblems=[url, ""])
