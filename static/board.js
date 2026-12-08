@@ -35,7 +35,7 @@ const Board = (() => {
     const showNames = team.seats.some((s) => (s.players || []).some((n) => n));
     // エンブレム（学章など）はチーム名の左。外部の画像なので、遷移元を送らず、読み込めなければ消す（render の後で）
     const emblem = team.emblem ? `<img class="emblem" src="${esc(team.emblem)}" alt="" referrerpolicy="no-referrer" decoding="async">` : "";
-    return `<section class="team${win}" data-i="${t}"><div class="thead"><div class="tname">${emblem}<span>${esc(team.name)}</span></div>` +
+    return `<section class="team${win}" data-i="${t}"><div class="thead"><div class="tname">${emblem}<span><i>${esc(team.name)}</i></span></div>` +
       `<div class="tscore">${team.score}${unit}</div></div>` +
       `<div class="seats">${seatOrder(t).map((i) => seatHtml(team.seats[i], i, t, controls, showNames, last && last.team === t && last.seat === i ? last.kind : null)).join("")}</div></section>`;
   }
@@ -51,15 +51,18 @@ const Board = (() => {
     return items.length ? items.join("") : "<li>まだ記録がありません</li>";
   }
 
-  // 枠の幅に入りきらない名前（と縦長の画面構成での大きな得点）は、文字の高さを保ったまま横方向に縮めて収める
+  // 枠の幅に入りきらない名前（と縦長・横長の画面構成での校名・大きな得点）は、文字の高さを保ったまま横方向に縮めて収める
   function fitNames(root) {
-    for (const el of root.querySelectorAll(".pnames i, .seat .pt i")) {
+    fitGuide(root);
+    for (const el of root.querySelectorAll(".pnames i, .seat .pt i, .tname > span > i")) {
       el.style.transform = "";
       const avail = el.parentElement.clientWidth, w = el.offsetWidth;
       if (w > avail && avail > 0) el.style.transform = `scaleX(${(avail / w).toFixed(3)})`;
     }
   }
   window.addEventListener("resize", () => { if (lastRender) fitNames(lastRender[0]); });
+  // Web フォントの読み込みが終わると文字の幅が変わるので、縮め直す
+  if (document.fonts) document.fonts.ready.then(() => { if (lastRender) fitNames(lastRender[0]); });
 
   // 次の部屋の案内（閲覧画面だけ。.guide の要素がある画面に重ねて出す）。
   // 「次は第n試合」と、チームごとに「チーム名 → 部屋（vs 相手）」。部屋が空欄のチームは出さない。並びは画面のチームの並びに合わせる
@@ -68,11 +71,27 @@ const Board = (() => {
     if (!el) return;
     const g = s.display && s.display.guide;
     if (!g || !g.show) { el.hidden = true; el.innerHTML = ""; return; }
+    // 行の分け方は固定（標準・横長は「校名 → 部屋」「（vs 相手）」の2行、縦長は「校名 →」「部屋」「（vs 相手）」の3行）。
+    // 行の中では折り返さず、入りきらない行は横に縮める（fitGuide）
     const rows = (layout.swap ? [1, 0] : [0, 1]).filter((i) => g.rooms[i]).map((i) =>
-      `<li data-i="${i}"><span class="gteam">${esc(s.teams[i].name)}</span><span class="garrow" aria-hidden="true">→</span>` +
-      `<span class="groom">${esc(g.rooms[i])}</span>${g.opponents[i] ? `<span class="gvs">（vs ${esc(g.opponents[i])}）</span>` : ""}</li>`);
+      `<li data-i="${i}"><span class="gmain"><span class="gtl"><span class="gteam">${esc(s.teams[i].name)}</span>` +
+      `<span class="garrow" aria-hidden="true">→</span></span><span class="groom">${esc(g.rooms[i])}</span></span>` +
+      `${g.opponents[i] ? `<span class="gvs">（vs ${esc(g.opponents[i])}）</span>` : ""}</li>`);
     el.innerHTML = `<div class="gpanel" role="status"><h2>${g.match ? `次は${esc(g.match)}` : "次の試合"}</h2><ul>${rows.join("")}</ul></div>`;
     el.hidden = false;
+    fitGuide(root);
+  }
+  // 案内の各行（と見出し）が枠の幅に入りきらないときは、文字の高さを保ったまま横に縮める
+  function fitGuide(root) {
+    const el = root.querySelector(".guide");
+    if (!el || el.hidden) return;
+    for (const line of el.querySelectorAll("h2, .gmain, .gvs")) {
+      line.style.transform = "";
+      const box = line.parentElement, cs = getComputedStyle(box);
+      const avail = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const w = line.scrollWidth;
+      if (w > avail && avail > 0) line.style.transform = `scaleX(${(avail / w).toFixed(3)})`;
+    }
   }
 
   function render(root, s, controls) {
@@ -95,7 +114,11 @@ const Board = (() => {
     renderGuide(root, s);
     root.querySelector(".teams").innerHTML = (layout.swap ? [1, 0] : [0, 1])
       .map((i) => teamHtml(s.teams[i], i, res, controls, s.custom_target, s.last)).join("");
-    for (const img of root.querySelectorAll(".teams img.emblem")) img.onerror = () => img.remove();
+    // エンブレムは読み込みが終わると場所を取り、読み込めなければ消えるので、どちらでも校名を縮め直す
+    for (const img of root.querySelectorAll(".teams img.emblem")) {
+      img.onerror = () => { img.remove(); fitNames(root); };
+      img.onload = () => fitNames(root);
+    }
     fitNames(root);
     const log = root.querySelector(".log");
     log.hidden = s.log === undefined;
