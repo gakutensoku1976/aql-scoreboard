@@ -613,6 +613,75 @@ def test_create_and_admin_lockout_per_ip(app_module, client, monkeypatch):
     assert c.post("/admin/login", json={"password": ADMIN}, headers=_xff("198.51.100.7")).status_code == 200
 
 
+def test_lockout_holds_under_concurrent_attempts(app_module, client, monkeypatch):
+    # 照合の前に数えるので、同時に送っても照合まで進むのは MAX_FAILURES 回だけ
+    monkeypatch.setattr(app_module, "TRUSTED_PROXIES", 2)
+    from concurrent.futures import ThreadPoolExecutor
+
+    def attempt(_):
+        return TestClient(app_module.app).post("/input/t1/login", json={"password": "bad"}, headers=_xff("203.0.113.9")).status_code
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        codes = list(ex.map(attempt, range(32)))
+    assert codes.count(401) == app_module.MAX_FAILURES and codes.count(429) == 32 - app_module.MAX_FAILURES
+
+
+def test_lockout_groups_ipv6_by_64_and_escalates(app_module, client, monkeypatch):
+    monkeypatch.setattr(app_module, "TRUSTED_PROXIES", 2)
+    c = TestClient(app_module.app)
+    now = [1000.0]
+    monkeypatch.setattr(app_module.time, "monotonic", lambda: now[0])
+    for i in range(app_module.MAX_FAILURES):  # 同じ /64 の中でアドレスを替えても同じ接続元
+        assert c.post("/input/t1/login", json={"password": "bad"}, headers=_xff(f"2001:db8:1:2::{i + 1}")).status_code == 401
+    assert c.post("/input/t1/login", json={"password": PW}, headers=_xff("2001:db8:1:2::ff")).status_code == 429
+    assert c.post("/input/t1/login", json={"password": PW}, headers=_xff("2001:db8:1:3::1")).status_code == 200  # 別の /64
+    # 止める時間は繰り返すたびに倍になる（30秒 → 60秒）
+    now[0] += app_module.LOCK_SECONDS + 1
+    for _ in range(app_module.MAX_FAILURES):
+        assert c.post("/input/t1/login", json={"password": "bad"}, headers=_xff("2001:db8:1:2::1")).status_code == 401
+    now[0] += app_module.LOCK_SECONDS + 1
+    assert c.post("/input/t1/login", json={"password": PW}, headers=_xff("2001:db8:1:2::1")).status_code == 429
+    now[0] += app_module.LOCK_SECONDS
+    assert c.post("/input/t1/login", json={"password": PW}, headers=_xff("2001:db8:1:2::1")).status_code == 200
+    # 成功すると、その接続元の記録は消える
+    assert not [k for k in app_module._failures if k.endswith("2001:db8:1:2::/64")]
+
+
+def test_per_game_failure_budget_across_sources(app_module, client, monkeypatch):
+    # 接続元を替えながらの総当たりは、試合ごとの上限で止める。ログイン済みの端末はそのまま使える
+    monkeypatch.setattr(app_module, "TRUSTED_PROXIES", 2)
+    monkeypatch.setattr(app_module, "TARGET_FAILURES", 8)
+    c = TestClient(app_module.app)
+    for i in range(8):
+        assert c.post("/input/t1/login", json={"password": "bad"}, headers=_xff(f"203.0.113.{i + 1}")).status_code == 401
+    r = c.post("/input/t1/login", json={"password": PW}, headers=_xff("198.51.100.7"))
+    assert r.status_code == 429 and "受け付けを止めて" in r.json()["detail"]
+    assert client.get("/input/t1/api/state").status_code == 200  # ログイン済みの端末
+    admin = TestClient(app_module.app)  # 別の試合には影響しない
+    admin_login(admin)
+    assert create(admin, "t2", "pass-t2").status_code == 200
+    assert c.post("/input/t2/login", json={"password": "pass-t2"}, headers=_xff("198.51.100.7")).status_code == 200
+
+
+def test_long_password_is_not_hashed_and_scrypt_is_bounded(app_module, client, monkeypatch):
+    calls = []
+    real = app_module.hashlib.scrypt
+    monkeypatch.setattr(app_module.hashlib, "scrypt", lambda *a, **k: calls.append(1) or real(*a, **k))
+    assert client.post("/input/t1/login", json={"password": "x" * 100000}).status_code == 401
+    assert calls == []  # 登録できない長さは照合しない
+    # 照合の枠がすべて使われていて空かなければ「混雑中」
+    monkeypatch.setattr(app_module, "SCRYPT_WAIT", 0.01)
+    for _ in range(app_module.SCRYPT_SLOTS):
+        app_module._scrypt_slots.acquire()
+    try:
+        for _ in range(app_module.MAX_FAILURES + 1):
+            assert client.post("/input/t1/login", json={"password": "bad"}).status_code == 503
+    finally:
+        for _ in range(app_module.SCRYPT_SLOTS):
+            app_module._scrypt_slots.release()
+    # 混雑で照合まで進まなかった試行は数えない（混雑中に正しい出題者が締め出されない）
+    assert client.post("/input/t1/login", json={"password": PW}).status_code == 200
+
+
 def test_client_ip_without_proxies(app_module):
     from starlette.requests import Request
     req = Request({"type": "http", "headers": [(b"x-forwarded-for", b"1.2.3.4")], "client": ("10.0.0.5", 1234)})

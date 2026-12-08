@@ -100,7 +100,8 @@ flowchart LR
 | 試合の管理 | `create_game`・`delete_game`・`list_games` | 作成（ID の検証・上限）・削除・一覧（最終得点入力などを含む） |
 | 作成用の合言葉 | `create_code`・`set_create_code`・`code_status` | 出題者が試合を作るための合言葉（ハッシュだけを保存） |
 | 認証 | `hash_password`・`verify_password`・`make_token`・`check_token`・`require_input`・`require_admin` | パスワードのハッシュ、署名付きトークン、FastAPI の依存関数 |
-| 失敗回数の制限 | `client_ip`・`_throttle`・`_failed`・`_succeeded` | 「対象 × 接続元 IP」ごとに数え、5回続けて失敗したら30秒止める（メモリ上） |
+| 失敗回数の制限 | `client_ip`・`_source`・`_throttle`・`_verify`・`_uncount`・`_succeeded` | 「対象 × 接続元」（IPv6 は /64）ごとに、照合の前にロックの中で数える。5回で30秒止め、繰り返すたびに倍（最長15分）。対象ごとにも10分で50回の上限（超えたら新しいログインを10分止める）。成功で記録を消す（メモリ上） |
+| 照合の同時実行数 | `_scrypt` | scrypt は同時に3つまで（`SCRYPT_SLOTS`）。2秒待って空かなければ 503。64文字を超える入力は照合しない |
 | 画面の配信 | `page` | HTML の `{{STATIC}}` を、ページの深さに合わせた相対パスに置き換えて返す |
 | 共通の処理 | `trailing_slash`・`no_cache` | 末尾の `/` を相対パスで転送。`Cache-Control: no-cache` と安全用ヘッダを付ける（`no_cache` が外側なので、転送の応答にも付く） |
 | 操作 | `act`・`annotate_last`・`touch_input` | 操作の種類ごとに `game.py` を呼んで保存。判定には時刻と判定後の得点を付け、最終得点入力を更新 |
@@ -155,7 +156,7 @@ flowchart LR
 | DELETE | `/admin/api/games/<ID>` | 管理者 | 削除 |
 | GET・PUT・DELETE | `/admin/api/create-code` | 管理者 | 作成用の合言葉の状態・設定・解除 |
 
-エラーは `{"detail": "…"}`。主な状態コード: 401（ログインが要る・パスワード違い）、404（試合がない）、409（ルール上できない操作・入力の誤り）、429（失敗が続いて一時停止中）、403（作成を受け付けていない）。
+エラーは `{"detail": "…"}`。主な状態コード: 401（ログインが要る・パスワード違い）、404（試合がない）、409（ルール上できない操作・入力の誤り）、429（失敗が続いて一時停止中）、503（照合が混み合っている）、403（作成を受け付けていない）。
 
 ### 操作（`POST /input/<ID>/api/action` の `type`）
 

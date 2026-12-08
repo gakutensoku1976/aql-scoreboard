@@ -20,6 +20,7 @@ URL（本番では先頭に /score が付く）
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -183,16 +184,31 @@ def pw_hash_of(gid):
     return row[0] if row else None
 
 
+# scrypt は1回に約16MB のメモリと数十 ms の CPU を使う。ログインしていない人の試行でも動くので、
+# 同時に動かす数を絞り（メモリの小さいサーバーを使い果たさせない）、空かなければ「混雑中」で断る
+SCRYPT_SLOTS, SCRYPT_WAIT = 3, 2.0
+_scrypt_slots = threading.BoundedSemaphore(SCRYPT_SLOTS)
+
+
+def _scrypt(pw, salt):
+    if not _scrypt_slots.acquire(timeout=SCRYPT_WAIT):
+        raise HTTPException(status_code=503, detail="混み合っています。少し待ってからもう一度試してください")
+    try:
+        return hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1)
+    finally:
+        _scrypt_slots.release()
+
+
 def hash_password(pw):
     salt = secrets.token_bytes(16)
-    h = hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1)
-    return f"scrypt${salt.hex()}${h.hex()}"
+    return f"scrypt${salt.hex()}${_scrypt(pw, salt).hex()}"
 
 
 def verify_password(pw, stored):
+    if len(pw or "") > PW_MAX:  # 登録できない長さは照合せずに不一致（長い入力で scrypt を重くさせない）
+        return False
     _, salt, h = stored.split("$")
-    got = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1)
-    return hmac.compare_digest(got.hex(), h)
+    return hmac.compare_digest(_scrypt(pw, bytes.fromhex(salt)).hex(), h)
 
 
 def create_game(gid, pw, title="", created_by="admin"):
@@ -222,8 +238,10 @@ def delete_game(gid):
         n = conn.execute("DELETE FROM games WHERE id = ?", (gid,)).rowcount
         conn.execute("DELETE FROM states WHERE game_id = ?", (gid,))
         conn.execute("DELETE FROM settings WHERE game_id = ?", (gid,))
-    for k in [k for k in _failures if k.startswith(f"in:{gid}|")]:
-        _failures.pop(k, None)
+    with _fail_lock:
+        for k in [k for k in _failures if k.startswith(f"in:{gid}|")]:
+            _failures.pop(k, None)
+        _targets.pop(f"in:{gid}", None)
     return n > 0
 
 
@@ -276,9 +294,12 @@ def code_status():
 
 # ===== ログイン（署名付き Cookie） =====
 SESSION_SECONDS = 24 * 60 * 60
-MAX_FAILURES, LOCK_SECONDS = 5, 30
+MAX_FAILURES, LOCK_SECONDS, LOCK_MAX = 5, 30, 15 * 60  # 5回で30秒止め、繰り返すたびに倍（最長15分）
+TARGET_FAILURES, TARGET_WINDOW, TARGET_LOCK = 50, 10 * 60, 10 * 60  # 対象ごと（接続元を問わず）10分で50回 → 10分止める
 ADMIN_COOKIE = "aqlsb_admin"
-_failures = {}  # "対象|接続元IP" -> [連続失敗回数, この時刻まで受け付けない]
+_failures = {}  # "対象|接続元" -> [試行回数, この時刻まで受け付けない, 止めた回数, 最後の試行の時刻]
+_targets = {}   # 対象 -> [試行回数, 数え始めの時刻, この時刻まで受け付けない]
+_fail_lock = threading.Lock()
 _secret = None
 
 
@@ -337,32 +358,86 @@ def client_ip(request):
     return chain[max(0, len(chain) - 1 - TRUSTED_PROXIES)]
 
 
-# 失敗の回数は「対象（試合・管理者・作成）× 接続元の IP」ごとに数える。
-# 対象だけで数えると、第三者がわざと間違え続けて正しい利用者を締め出せてしまうため
+# 失敗の回数は「対象（試合・管理者・作成）× 接続元」ごとに数える。
+# 対象だけで数えると、第三者がわざと間違え続けて正しい利用者を締め出せてしまうため。
+# IPv6 は1契約に /64 がまるごと割り当てられ、その中でアドレスを替えられるので、/64 を1つの接続元とみなす。
+# 試行は照合の前にロックの中で数える（照合の後で数えると、同時に送った試行がすべて判定をすり抜けるため）。
+# 成功したら記録を消すので、正しく入れた人の回数は残らない。
+# 接続元を替えながらの総当たりに備え、対象ごとにも上限を設ける（10分で50回）。超えたら新しいログインを10分止める
+# （ログイン済みの端末はそのまま使える）。
+def _source(request):
+    ip = client_ip(request)
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 6:
+        if addr.ipv4_mapped:  # ::ffff:192.0.2.1 は IPv4 として扱う
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
+
+
 def _key(key, request):
-    return f"{key}|{client_ip(request)}"
+    return f"{key}|{_source(request)}"
 
 
 def _throttle(key, request):
-    count, until = _failures.get(_key(key, request), [0, 0.0])
-    if time.monotonic() < until:
-        raise HTTPException(status_code=429, detail="パスワードを続けて間違えたため、しばらく待ってから入力してください")
+    """試行を1回数え、止めている間なら 429。照合の前に呼ぶ。成功したら _succeeded で記録を消す。"""
+    now = time.monotonic()
+    with _fail_lock:
+        if len(_failures) > 10000:  # 記録が増えすぎたら、1時間以上動きのないものを捨てる
+            for k in [k for k, e in _failures.items() if e[1] < now and e[3] < now - 3600]:
+                del _failures[k]
+        t = _targets.get(key)
+        if t is None or (now - t[1] > TARGET_WINDOW and now >= t[2]):
+            t = _targets[key] = [0, now, 0.0]
+        if now < t[2]:
+            raise HTTPException(status_code=429, detail="ログインの失敗が続いているため、しばらく受け付けを止めています。時間をおいて試してください")
+        k = _key(key, request)
+        e = _failures.setdefault(k, [0, 0.0, 0, now])
+        if now < e[1]:
+            raise HTTPException(status_code=429, detail="パスワードを続けて間違えたため、しばらく待ってから入力してください")
+        e[0] += 1
+        e[3] = now
+        if e[0] >= MAX_FAILURES:  # この試行が外れたら次からは止める（当たれば _succeeded で消える）
+            e[2] += 1
+            e[0], e[1] = 0, now + min(LOCK_SECONDS * 2 ** (e[2] - 1), LOCK_MAX)
+        t[0] += 1
+        if t[0] >= TARGET_FAILURES:
+            t[2] = now + TARGET_LOCK
 
 
-def _failed(key, request):
-    if len(_failures) > 10000:  # 記録が増えすぎたら、止めている時間の過ぎたものを捨てる
-        now = time.monotonic()
-        for k in [k for k, (n, until) in _failures.items() if until < now]:
-            del _failures[k]
-    k = _key(key, request)
-    entry = _failures.setdefault(k, [0, 0.0])
-    entry[0] += 1
-    if entry[0] >= MAX_FAILURES:
-        _failures[k] = [0, time.monotonic() + LOCK_SECONDS]
+def _verify(key, request, check):
+    """_throttle で数えてから check() で照合する。混雑（503）で照合まで進まなかった試行は数え直す。"""
+    _throttle(key, request)
+    try:
+        ok = check()
+    except HTTPException as e:
+        if e.status_code == 503:
+            _uncount(key, request)
+        raise
+    if ok:
+        _succeeded(key, request)
+    return ok
+
+
+def _uncount(key, request):
+    with _fail_lock:
+        e = _failures.get(_key(key, request))
+        if e and e[0] > 0:
+            e[0] -= 1
+        t = _targets.get(key)
+        if t and t[0] > 0:
+            t[0] -= 1
 
 
 def _succeeded(key, request):
-    _failures.pop(_key(key, request), None)
+    with _fail_lock:
+        _failures.pop(_key(key, request), None)
+        t = _targets.get(key)
+        if t and t[0] > 0:
+            t[0] -= 1  # 当たった試行は対象ごとの失敗に数えない
 
 
 def _set_cookie(response, name, token):
@@ -475,11 +550,8 @@ def admin_page(request: Request):
 def admin_login(body: Login, request: Request):
     if not ADMIN_PASSWORD:
         raise HTTPException(status_code=503, detail="管理者パスワードが設定されていません")
-    _throttle("admin", request)
-    if not hmac.compare_digest(body.password.encode(), ADMIN_PASSWORD.encode()):
-        _failed("admin", request)
+    if not _verify("admin", request, lambda: hmac.compare_digest(body.password.encode(), ADMIN_PASSWORD.encode())):
         raise HTTPException(status_code=401, detail="パスワードが違います")
-    _succeeded("admin", request)
     r = JSONResponse({"ok": True})
     _set_cookie(r, ADMIN_COOKIE, make_token("admin", admin_bound()))
     return r
@@ -561,11 +633,8 @@ def input_create(body: UserNewGame, request: Request):
     c = create_code()
     if c is None:
         raise HTTPException(status_code=403, detail="いまは新しい試合を作れません（運営が受け付けていません）")
-    _throttle("create", request)
-    if not verify_password(body.code, c["hash"]):
-        _failed("create", request)
+    if not _verify("create", request, lambda: verify_password(body.code, c["hash"])):
         raise HTTPException(status_code=401, detail="合言葉が違います")
-    _succeeded("create", request)
     with _lock:
         try:
             gid = create_game(body.id, body.password, body.title, created_by="input")
@@ -592,11 +661,8 @@ def input_login(game_id: str, body: Login, request: Request):
     if h is None:
         raise HTTPException(status_code=404, detail="試合が見つかりません")
     key = f"in:{gid}"
-    _throttle(key, request)
-    if not verify_password(body.password, h):
-        _failed(key, request)
+    if not _verify(key, request, lambda: verify_password(body.password, h)):
         raise HTTPException(status_code=401, detail="パスワードが違います")
-    _succeeded(key, request)
     r = JSONResponse({"ok": True})
     _set_cookie(r, input_cookie(gid), make_token(key, h))
     return r
