@@ -61,6 +61,20 @@ const Board = (() => {
   }
   window.addEventListener("resize", () => { if (lastRender) fitNames(lastRender[0]); });
 
+  // 次の部屋の案内（閲覧画面だけ。.guide の要素がある画面に重ねて出す）。
+  // 「次は第n試合」と、チームごとに「チーム名 → 部屋（vs 相手）」。部屋が空欄のチームは出さない。並びは画面のチームの並びに合わせる
+  function renderGuide(root, s) {
+    const el = root.querySelector(".guide");
+    if (!el) return;
+    const g = s.display && s.display.guide;
+    if (!g || !g.show) { el.hidden = true; el.innerHTML = ""; return; }
+    const rows = (layout.swap ? [1, 0] : [0, 1]).filter((i) => g.rooms[i]).map((i) =>
+      `<li data-i="${i}"><span class="gteam">${esc(s.teams[i].name)}</span><span class="garrow" aria-hidden="true">→</span>` +
+      `<span class="groom">${esc(g.rooms[i])}</span>${g.opponents[i] ? `<span class="gvs">（vs ${esc(g.opponents[i])}）</span>` : ""}</li>`);
+    el.innerHTML = `<div class="gpanel" role="status"><h2>${g.match ? `次は${esc(g.match)}` : "次の試合"}</h2><ul>${rows.join("")}</ul></div>`;
+    el.hidden = false;
+  }
+
   function render(root, s, controls) {
     lastRender = [root, s, controls];
     const res = s.result;
@@ -78,6 +92,7 @@ const Board = (() => {
       // 勝ったチームの色で塗る（引き分けは data-w なし＝従来の色）
       if (res.winner === null) delete banner.dataset.w; else banner.dataset.w = res.winner;
     } else { banner.classList.remove("show"); delete banner.dataset.w; }
+    renderGuide(root, s);
     root.querySelector(".teams").innerHTML = (layout.swap ? [1, 0] : [0, 1])
       .map((i) => teamHtml(s.teams[i], i, res, controls, s.custom_target, s.last)).join("");
     for (const img of root.querySelectorAll(".teams img.emblem")) img.onerror = () => img.remove();
@@ -96,15 +111,20 @@ const Board = (() => {
   }
 
   // 一定間隔で状態を取得し、版が変わったときだけ描画する。
-  // onHttpError(status) は 401・404 などの応答で呼び、true を返したら取得をやめる
+  // onHttpError(status) は 401・404 などの応答で呼び、true を返したら取得をやめる。
+  // 裏に回ったタブはブラウザがタイマーを間引く（Chrome では1分に1回まで）ので、
+  // タブが表に戻った・ウィンドウに焦点が戻った・通信が戻ったときは、次の時刻を待たずにすぐ取りに行く
   function poll(url, onState, intervalMs = 1500, onHttpError = null) {
-    let version = null;
+    let version = null, timer = null, inflight = false, stopped = false;
     const foot = document.querySelector(".foot");
     async function tick() {
+      if (stopped || inflight) return;
+      clearTimeout(timer);
+      inflight = true;
       try {
         const r = await fetch(url, { cache: "no-store" });
         if (r.status === 401 || r.status === 404) {
-          if (onHttpError && onHttpError(r.status)) return;
+          if (onHttpError && onHttpError(r.status)) { stopped = true; return; }
           throw new Error(String(r.status));
         }
         const s = await r.json();
@@ -114,9 +134,16 @@ const Board = (() => {
       } catch {
         foot.textContent = "接続できません。再試行しています…";
         foot.classList.add("stale");
+      } finally {
+        inflight = false;
       }
-      setTimeout(tick, intervalMs);
+      if (!stopped) timer = setTimeout(tick, intervalMs);
     }
+    const now = () => { if (document.visibilityState === "visible") tick(); };
+    document.addEventListener("visibilitychange", now);
+    window.addEventListener("focus", now);
+    window.addEventListener("online", now);
+    window.addEventListener("pageshow", (e) => { if (e.persisted) now(); });  // 戻る・進むでキャッシュから戻ったとき
     tick();
     return { force: (s) => { version = s.version; onState(s); } };
   }

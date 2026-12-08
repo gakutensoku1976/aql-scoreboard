@@ -100,8 +100,10 @@ def load_display(gid):
     with _conn() as conn:
         row = conn.execute("SELECT rev, body FROM settings WHERE game_id = ?", (gid,)).fetchone()
     if row is None:
-        return dict(DEFAULT_DISPLAY), 0
-    return {**DEFAULT_DISPLAY, **json.loads(row[1])}, row[0]
+        return {**DEFAULT_DISPLAY, "guide": game.new_guide()}, 0
+    body = json.loads(row[1])
+    # 次の部屋の案内（guide）も同じ行に持つ。古い行には無いので既定値で補う
+    return {**DEFAULT_DISPLAY, **body, "guide": {**game.new_guide(), **body.get("guide", {})}}, row[0]
 
 
 def save_display(gid, display):
@@ -165,6 +167,9 @@ def snapshot(gid, full):
         v["log"] = [{k: x for k, x in e.items() if k != "q"} for e in v["log"]]
     if not display["show_log"]:
         del v["log"]
+    # 次の部屋の案内は、表示中のときだけ閲覧用の応答に入れる
+    if not display["guide"]["show"]:
+        v["display"] = {**display, "guide": {"show": False}}
     return v
 
 
@@ -689,6 +694,11 @@ class Action(BaseModel):
     vacant: list[bool] | None = None
     show_question: bool | None = None
     show_log: bool | None = None
+    # 次の部屋の案内（type="guide"）
+    guide_show: bool | None = None
+    guide_match: str | None = None
+    guide_rooms: list[str] | None = None
+    guide_opponents: list[str] | None = None
 
 
 @app.get("/input/{game_id}/api/state")
@@ -739,6 +749,11 @@ def act(a: Action, gid: str = Depends(require_input)):
                 for key in DEFAULT_DISPLAY:
                     if getattr(a, key) is not None:
                         display[key] = getattr(a, key)
+                save_display(gid, display)
+            elif a.type == "guide":
+                display, _ = load_display(gid)
+                display["guide"] = game.set_guide(display["guide"], a.guide_show, a.guide_match,
+                                                  a.guide_rooms, a.guide_opponents)
                 save_display(gid, display)
             elif a.type == "undo":
                 pop(gid)

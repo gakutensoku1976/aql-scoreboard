@@ -182,6 +182,40 @@ def check_emblem(url):
     return url
 
 
+GUIDE_MATCH_MAX, GUIDE_ROOM_MAX, GUIDE_TEAM_MAX = 20, 30, 30
+
+
+def new_guide():
+    """次の部屋の案内（閲覧画面に重ねて出す）。show=表示中か、match=次の試合（例：第5試合）、
+    rooms・opponents=チームごとの次の部屋と相手（チームの並びは試合のチーム1・2の順）。"""
+    return {"show": False, "match": "", "rooms": ["", ""], "opponents": ["", ""]}
+
+
+def _line(text, limit):
+    # 改行・タブなどの制御文字は空白にして1行にし、前後の空白を除いて上限で切る
+    return " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())[:limit]
+
+
+def set_guide(guide, show=None, match=None, rooms=None, opponents=None):
+    """案内を変えた結果を返す。None の項目は変えない。表示するのは、少なくとも1チームの部屋が入っているときだけ。"""
+    g = {**new_guide(), **copy.deepcopy(guide or {})}
+    if match is not None:
+        g["match"] = _line(match, GUIDE_MATCH_MAX)
+    for key, value in (("rooms", rooms), ("opponents", opponents)):
+        if value is None:
+            continue
+        if not isinstance(value, list) or len(value) != 2:
+            raise RuleError("案内はチームごとに2つ入力してください")
+        g[key] = [_line(v, GUIDE_ROOM_MAX if key == "rooms" else GUIDE_TEAM_MAX) for v in value]
+    if show is not None:
+        if show and not any(g["rooms"]):
+            raise RuleError("次の部屋を入力してください")
+        g["show"] = bool(show)
+    if not any(g["rooms"]):
+        g["show"] = False
+    return g
+
+
 def set_emblems(state, emblems):
     """emblems: 2チーム分の画像の URL。空欄はエンブレムなし。"""
     if not isinstance(emblems, list) or len(emblems) != 2:

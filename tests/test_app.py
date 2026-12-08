@@ -106,7 +106,8 @@ def test_display_default_off_and_toggle(client):
     assert "question" not in v and "max_questions" not in v and "log" not in v
     full = client.get("/input/t1/api/state").json()
     assert full["question"] == 2 and len(full["log"]) == 2  # 入力画面には残る
-    assert full["display"] == {"show_question": False, "show_log": False}
+    assert full["display"] == {"show_question": False, "show_log": False,
+                               "guide": {"show": False, "match": "", "rooms": ["", ""], "opponents": ["", ""]}}
 
     post(client, type="display", show_question=True, show_log=True)
     v = client.get("/api/games/t1/state").json()
@@ -132,6 +133,43 @@ def test_display_change_bumps_version_and_survives_undo_reset(client):
     post(client, type="undo")
     post(client, type="reset")
     assert client.get("/input/t1/api/state").json()["display"]["show_log"] is True
+
+
+def test_next_room_guide_show_hide(client):
+    v0 = client.get("/api/games/t1/state").json()
+    assert v0["display"]["guide"] == {"show": False}
+    # 部屋が1つも無いと表示できない
+    r = post(client, type="guide", guide_show=True, guide_match="第5試合", guide_rooms=["", " "], guide_opponents=["", ""])
+    assert r.status_code == 409
+    # 1行にそろえ、長すぎる値は切る
+    r = post(client, type="guide", guide_show=True, guide_match=" 第5試合\n", guide_rooms=["305会議室", ""],
+             guide_opponents=["向陽高校", "x" * 50])
+    assert r.status_code == 200
+    g = client.get("/api/games/t1/state").json()["display"]["guide"]
+    assert g == {"show": True, "match": "第5試合", "rooms": ["305会議室", ""], "opponents": ["向陽高校", "x" * 30]}
+    assert client.get("/api/games/t1/state").json()["version"] != v0["version"]  # 閲覧画面が描き直す
+    # 「1つ取り消す」・リセットでは消えない
+    post(client, type="correct", team=0, seat=0)
+    post(client, type="undo")
+    post(client, type="reset")
+    assert client.get("/api/games/t1/state").json()["display"]["guide"]["show"] is True
+    # 消すと、閲覧用の応答には中身を入れない（入力画面には残る）
+    assert post(client, type="guide", guide_show=False).status_code == 200
+    assert client.get("/api/games/t1/state").json()["display"]["guide"] == {"show": False}
+    full = client.get("/input/t1/api/state").json()["display"]["guide"]
+    assert full["show"] is False and full["rooms"] == ["305会議室", ""]
+    # 案内の要素数は2つだけ
+    assert post(client, type="guide", guide_show=True, guide_rooms=["a"], guide_opponents=None).status_code == 409
+
+
+def test_next_room_guide_requires_login(app_module, client):
+    other = TestClient(app_module.app)
+    assert other.post("/input/t1/api/action", json={"type": "guide", "guide_show": True, "guide_rooms": ["x", ""]}).status_code == 401
+
+
+def test_viewer_has_guide_overlay(client):
+    assert 'class="guide"' in client.get("/t1").text
+    assert 'id="guide_toggle"' in client.get("/input/t1").text
 
 
 def test_full_state_requires_login(app_module, client):

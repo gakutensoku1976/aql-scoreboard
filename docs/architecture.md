@@ -7,7 +7,7 @@ aql-scoreboard（AQL の2チーム戦の正誤入力・得点表示）の作り�
 - 出題者が入力画面で ○・×・スルーを入れ、参加者が閲覧画面で得点・リーチ・封鎖を見る。
 - 複数の部屋の試合を同時に扱う。試合は「試合ID」で分け、試合ごとに入力用パスワードを持つ。
 - サーバーは Python（FastAPI）の1プロセスで、データは SQLite の1ファイル。
-- 画面はビルド工程のない素の HTML・CSS・JavaScript で、1.5秒ごとに状態を取得して描き直す（WebSocket は使わない）。
+- 画面はビルド工程のない素の HTML・CSS・JavaScript で、一定間隔（閲覧画面は1秒、入力画面は1.5秒）で状態を取得して描き直す（WebSocket は使わない）。タブが表に戻ったときなどは間隔を待たずにすぐ取得する。
 - 本番では前に CloudFront と nginx が立ち、`/score` の下で動く。画面は相対パスで書いてあるので、前に付くパスを問わない。
 
 ## 2. 技術スタック
@@ -19,7 +19,7 @@ aql-scoreboard（AQL の2チーム戦の正誤入力・得点表示）の作り�
 | アプリサーバー | uvicorn 0.54（`[standard]`） | 書き込みを1プロセスに集めるため worker は1つ |
 | データベース | SQLite（標準ライブラリの `sqlite3`） | ファイル1つ。ORM は使わない |
 | 認証 | 標準ライブラリの `hashlib.scrypt`・`hmac`・`secrets` | 外部の認証基盤は使わない |
-| 画面 | HTML・CSS・JavaScript（フレームワーク・ビルドなし） | 1.5秒ごとのポーリング |
+| 画面 | HTML・CSS・JavaScript（フレームワーク・ビルドなし） | 閲覧1秒・入力1.5秒ごとのポーリング |
 | 同梱ライブラリ | html-to-image 1.11.13（画像をコピー）、qrcode-generator 2.0.4（QR コード） | どちらも MIT。`static/vendor/` に同梱し、npm の sha512 を照合済み |
 | フォント | Google Fonts の BIZ UDPGothic・Saira Extra Condensed・Noto Sans JP、同梱の Inter（OFL） | BIZ UDPGothic・Saira は SportsManiax、Inter・Noto Sans JP は J.League の表示モードで使う |
 | テスト | pytest ＋ FastAPI の TestClient（httpx） | `uv run pytest` |
@@ -62,7 +62,7 @@ flowchart LR
     subgraph browser["ブラウザ"]
         direction TB
         pages["画面（HTML）<br/>閲覧・入口・入力・ログイン・管理者・マニュアル"]
-        boardjs["board.js<br/>描画・1.5秒ごとの取得"]
+        boardjs["board.js<br/>描画・定期的な取得"]
         ls[("localStorage<br/>表示モード・並び順など")]
         pages --> boardjs
         boardjs --- ls
@@ -126,7 +126,7 @@ flowchart LR
 | 画面 | URL | 主な部品 | データの取り方 |
 |---|---|---|---|
 | 試合IDの入力欄 | `/` | `index.html` | なし（`/<ID>` へ移る） |
-| 閲覧画面 | `/<ID>` | `viewer.html` ＋ `board.js` | `GET /api/games/<ID>/state` を1.5秒ごと |
+| 閲覧画面 | `/<ID>` | `viewer.html` ＋ `board.js` | `GET /api/games/<ID>/state` を1秒ごと（タブが表に戻ったとき・焦点が戻ったときはすぐ） |
 | 出題者の入口 | `/input` | `input_entry.html` | `POST /input`（作成） |
 | 入力画面 | `/input/<ID>` | `input.html` ＋ `board.js` | `GET /input/<ID>/api/state` を1.5秒ごと、`POST …/api/action` |
 | ログイン | `/input/<ID>`・`/admin`（未ログイン時） | `login.html` | `POST …/login` |
@@ -172,6 +172,7 @@ flowchart LR
 | `targets` | `custom_target`・`targets` | 勝利点 | 対象 |
 | `question_limit` | `no_question_limit` | 40問で終了しない | 対象 |
 | `display` | `show_question`・`show_log` | 閲覧画面に出す項目 | 対象外 |
+| `guide` | `guide_show`・`guide_match`・`guide_rooms`・`guide_opponents` | 次の部屋の案内（表示・非表示と内容。部屋が1つも無いと表示できない） | 対象外 |
 
 ## 7. データ構造
 
@@ -196,7 +197,7 @@ erDiagram
     settings {
         TEXT game_id PK "試合ID"
         INTEGER rev "変更のたびに +1"
-        TEXT body "show_question・show_log（JSON）"
+        TEXT body "show_question・show_log・guide（JSON）"
     }
     meta {
         TEXT key PK "secret（署名鍵）・create_code（合言葉）"
@@ -272,7 +273,7 @@ erDiagram
 | `game_id`・`display` | 試合ID・表示設定 |
 | `version` | `"<states の最新行の id>.<settings の rev>"`。画面はこれが変わったときだけ描き直す |
 
-閲覧用（`/api/games/<ID>/state`）では、`display.show_question` が OFF なら `question`・`max_questions` と記録の問題番号を、`show_log` が OFF なら `log` を外す。`last` は表示設定に関係なく返す。
+閲覧用（`/api/games/<ID>/state`）では、`display.show_question` が OFF なら `question`・`max_questions` と記録の問題番号を、`show_log` が OFF なら `log` を外す。`last` は表示設定に関係なく返す。次の部屋の案内（`display.guide`）は、表示中でなければ `{"show": false}` だけにする。
 
 ### 7.4 試合記録（`/input/<ID>/api/export`）
 
@@ -330,7 +331,7 @@ sequenceDiagram
     A->>A: annotate_last（判定時刻と判定後の得点）
     A->>D: push（1行追加）・touch_input（最終得点入力）
     A-->>I: 操作後の状態（入力画面はすぐ描き直す）
-    loop 1.5秒ごと
+    loop 1秒ごと（タブが表に戻ったとき・焦点が戻ったときはすぐ）
         V->>A: GET /api/games/<ID>/state
         A->>D: snapshot（最新行・表示設定）
         A-->>V: 閲覧用の状態（version つき）

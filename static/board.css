@@ -261,6 +261,32 @@ header.bar .hright { display: flex; align-items: center; gap: 12px; }
 :root[data-theme="jleague"] select, :root[data-theme="jleague"] textarea { font-family: var(--f-body); }
 :root[data-theme="jleague"] .slot > .no { border-radius: 0; }
 
+/* ===== 次の部屋の案内（閲覧画面に重ねて出す。出題者が入力画面で出し入れする） ===== */
+.guide { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+  padding: 4vmin; background: rgba(0, 0, 0, .55); }
+.guide .gpanel { width: min(100%, 960px); max-height: 100%; overflow: auto; background: var(--panel); color: var(--ink);
+  border-radius: var(--radius); border-top: 8px solid var(--ink); padding: clamp(18px, 4vmin, 40px) clamp(18px, 5vmin, 56px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .35); }
+.guide h2 { margin: 0 0 .8em; font-size: clamp(26px, 6vmin, 64px); font-weight: 900; text-align: center; letter-spacing: .04em; }
+.guide ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .6em; font-size: clamp(20px, 4.4vmin, 46px); font-weight: 700; }
+.guide li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; column-gap: .4em; row-gap: .1em;
+  padding: .35em .6em; border-radius: var(--radius-s); border-left: .3em solid var(--tc); background: var(--ts); line-height: 1.3; }
+.guide li[data-i="0"] { --tc: var(--team0); --ts: var(--team0-soft); }
+.guide li[data-i="1"] { --tc: var(--team1); --ts: var(--team1-soft); }
+.guide .gteam { overflow-wrap: anywhere; }
+.guide .garrow { color: var(--muted); }
+.guide .groom { color: var(--tc); font-weight: 900; font-size: 1.15em; overflow-wrap: anywhere; }
+.guide .gvs { font-size: .8em; color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
+/* 9:16・16:9 では画面の大きさ（--u）に合わせる */
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .guide { padding: calc(var(--u) * 4); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .guide .gpanel { width: calc(var(--u) * 92); max-width: 100%; padding: calc(var(--u) * 4) calc(var(--u) * 4.5); border-top-width: calc(var(--u) * 1.2); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .guide h2 { font-size: calc(var(--u) * 7); }
+:root:is([data-screen="portrait"], [data-screen="landscape"]) .guide ul { font-size: calc(var(--u) * 5); }
+:root[data-screen="landscape"] .guide .gpanel { width: calc(var(--u) * 140); }
+/* 表示モードごとの色 */
+:root[data-theme="sm"] .guide .gpanel { border-top-color: var(--brand-red); }
+:root[data-theme="jleague"] .guide .gpanel { border-top-color: var(--jl-black); }
+
 /* ===== 画面構成「縦長（9:16）」「横長（16:9）」（閲覧画面の「☰」メニュー。<html data-screen="portrait" / "landscape">） =====
    縦長はフルHD を縦にした 1080×1920 の表示器向けでチームを上下に、横長は 1920×1080 向けでチームを左右に並べる。
    どちらも画面の高さいっぱいに広げて文字を大きくする。

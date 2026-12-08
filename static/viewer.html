@@ -42,6 +42,8 @@
     <span id="shotmsg" role="status"></span>
     <div class="foot"></div>
   </div>
+  <!-- 次の部屋の案内（入力画面の「次の部屋の案内」で出題者が出し入れする） -->
+  <div class="guide" hidden></div>
 </main>
 <script src="{{STATIC}}/vendor/html-to-image-1.11.13.js"></script>
 <script src="{{STATIC}}/vendor/qrcode-generator-2.0.4.js"></script>
@@ -62,7 +64,7 @@
     h1.classList.toggle("has-title", !!s.title);
     document.title = s.title ? `${s.title} | AQL 得点状況` : "AQL 得点状況";
     Board.render(root, s);
-  }, 1500, (status) => {
+  }, 1000, (status) => {
     // 試合が削除された
     if (status !== 404) return false;
     location.reload();
