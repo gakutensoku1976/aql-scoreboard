@@ -131,3 +131,11 @@ details.fold > .names, details.fold > .display { margin: 10px 0 0; background: n
   border-radius: var(--radius); background: var(--reach-soft); border: 1px solid var(--reach); font-weight: 600; font-size: 14px; }
 /* 得点の下のボタン列の「案内を表示／案内を消す」。表示中は色を付ける */
 .ops #guide_toggle.on { background: var(--reach-soft); border-color: var(--reach); }
+/* 閲覧用URL（部屋の共通URL） */
+.viewbox { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.viewbox .vrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.viewbox select { min-height: 44px; min-width: 0; flex: 1 1 16em; font-size: 15px; padding: 0 8px; border-radius: var(--radius-xs); border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.viewbox button { min-height: 44px; padding: 0 16px; border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-size: 15px; font-weight: 600; cursor: pointer; }
+.viewbox button:disabled, .viewbox select:disabled { opacity: .45; cursor: default; }
+.viewbox .vurl { font-size: 14px; overflow-wrap: anywhere; }
+.viewbox .note { font-size: 12px; color: var(--muted); }

@@ -53,6 +53,9 @@ header.bar h1 { font-size: 15px; font-weight: 600; margin: 0; color: var(--muted
 .banner[data-w="0"] { background: var(--team0); color: var(--panel); }
 .banner[data-w="1"] { background: var(--team1); color: var(--panel); }
 .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+/* 閲覧用ID（部屋の共通URL）に試合が未割り当てのとき：得点の部分を隠して案内文だけ出す */
+.waiting { margin: 24px 0; padding: 24px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); text-align: center; font-size: 18px; line-height: 1.7; }
+.is-waiting .teams, .is-waiting .banner, .is-waiting .log, .is-waiting .guide, .is-waiting .qcount { display: none !important; }
 @media (max-width: 720px) { .teams { grid-template-columns: 1fr; } }
 .team { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; border-top: 6px solid var(--tc); }
 .team[data-i="0"] { --tc: var(--team0); --ts: var(--team0-soft); }

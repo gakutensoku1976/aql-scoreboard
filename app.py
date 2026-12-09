@@ -2,7 +2,7 @@
 
 URL（本番では先頭に /score が付く）
   /             試合IDを入れて閲覧画面へ
-  /<ID>         閲覧画面（認証なし）
+  /<ID>         閲覧画面（認証なし）。ID は試合ID、または閲覧用ID（部屋の共通URL。割り当てた試合を出す）
   /input        出題者の入口（既存の試合の入力画面へ移る／作成用の合言葉で新しい試合を作る）
   /input/<ID>   入力画面（試合ごとのパスワードでログイン）
   /manual       マニュアル（出題者の入口・入力画面からリンク）
@@ -77,6 +77,10 @@ def _conn():
             conn.execute("CREATE INDEX IF NOT EXISTS states_game ON states (game_id, id)")
             conn.execute("CREATE TABLE IF NOT EXISTS settings (game_id TEXT PRIMARY KEY, rev INTEGER NOT NULL, body TEXT NOT NULL)")
             conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            # 閲覧用ID（部屋の共通URL）。管理者が作り、出題者が入力画面から自分の試合を割り当てる（後勝ち）。
+            # game_id が NULL なら未割り当て
+            conn.execute("CREATE TABLE IF NOT EXISTS aliases (id TEXT PRIMARY KEY, game_id TEXT,"
+                         " created_at TEXT NOT NULL, updated_at TEXT)")
             # 誰が作った試合か（admin=管理者画面、input=出題者の入口で合言葉を使って作成）
             if "created_by" not in [r[1] for r in conn.execute("PRAGMA table_info(games)")]:
                 conn.execute("ALTER TABLE games ADD COLUMN created_by TEXT NOT NULL DEFAULT 'admin'")
@@ -228,6 +232,8 @@ def create_game(gid, pw, title="", created_by="admin"):
     with _conn() as conn:
         if conn.execute("SELECT 1 FROM games WHERE id = ?", (gid,)).fetchone():
             raise game.RuleError(f"試合ID「{gid}」はすでにあります")
+        if conn.execute("SELECT 1 FROM aliases WHERE id = ?", (gid,)).fetchone():
+            raise game.RuleError(f"「{gid}」は閲覧用IDとして使われています")
         conn.execute("DELETE FROM states WHERE game_id = ?", (gid,))
         conn.execute("DELETE FROM settings WHERE game_id = ?", (gid,))
         if created_by != "admin" and conn.execute("SELECT COUNT(*) FROM games").fetchone()[0] >= MAX_GAMES:
@@ -243,6 +249,8 @@ def delete_game(gid):
         n = conn.execute("DELETE FROM games WHERE id = ?", (gid,)).rowcount
         conn.execute("DELETE FROM states WHERE game_id = ?", (gid,))
         conn.execute("DELETE FROM settings WHERE game_id = ?", (gid,))
+        # その試合を表示していた閲覧用IDは残し、未割り当てに戻す
+        conn.execute("UPDATE aliases SET game_id = NULL, updated_at = ? WHERE game_id = ?", (now_jst().isoformat(), gid))
     with _fail_lock:
         for k in [k for k in _failures if k.startswith(f"in:{gid}|")]:
             _failures.pop(k, None)
@@ -264,6 +272,61 @@ def list_games():
             "result": None if res is None else {**res, "winner_name": None if res["winner"] is None else v["teams"][res["winner"]]["name"]},
         })
     return out
+
+
+# ===== 閲覧用ID（部屋の共通URL） =====
+# /<閲覧用ID> は、割り当てられた試合の閲覧画面を出す。同じ部屋で順に行う試合を1つの URL で見せるため。
+# 作成・削除は管理者だけ。割り当ては各試合の入力画面から（後勝ち）。試合IDとは名前を共有し、重ならない
+def create_alias(aid):
+    aid = norm_id(aid)
+    if not ID_RE.match(aid):
+        raise game.RuleError("閲覧用IDは半角英数字と - _ で1〜32文字にしてください")
+    if aid in RESERVED:
+        raise game.RuleError(f"「{aid}」は閲覧用IDに使えません")
+    with _conn() as conn:
+        if conn.execute("SELECT 1 FROM games WHERE id = ?", (aid,)).fetchone():
+            raise game.RuleError(f"「{aid}」は試合IDとして使われています")
+        if conn.execute("SELECT 1 FROM aliases WHERE id = ?", (aid,)).fetchone():
+            raise game.RuleError(f"閲覧用ID「{aid}」はすでにあります")
+        conn.execute("INSERT INTO aliases (id, game_id, created_at) VALUES (?, NULL, ?)", (aid, now_jst().isoformat()))
+    return aid
+
+
+def delete_alias(aid):
+    with _conn() as conn:
+        return conn.execute("DELETE FROM aliases WHERE id = ?", (norm_id(aid),)).rowcount > 0
+
+
+def list_aliases():
+    with _conn() as conn:
+        rows = conn.execute("SELECT a.id, a.game_id, a.created_at, a.updated_at, g.id IS NOT NULL"
+                            " FROM aliases a LEFT JOIN games g ON g.id = a.game_id ORDER BY a.id").fetchall()
+    out = []
+    for aid, gid, created, updated, exists in rows:
+        title = load(gid)[0].get("title", "") if gid and exists else ""
+        out.append({"id": aid, "game_id": gid if exists else None, "title": title,
+                    "created_at": created, "updated_at": updated})
+    return out
+
+
+def assign_alias(aid, gid):
+    with _conn() as conn:
+        n = conn.execute("UPDATE aliases SET game_id = ?, updated_at = ? WHERE id = ?",
+                         (gid, now_jst().isoformat(), norm_id(aid))).rowcount
+    if not n:
+        raise game.RuleError("その閲覧用IDはありません（運営に作成を頼んでください）")
+
+
+def resolve_view(vid):
+    """閲覧の ID を (試合ID または None, 閲覧用IDか)。どちらでもなければ (None, False)。"""
+    with _conn() as conn:
+        if conn.execute("SELECT 1 FROM games WHERE id = ?", (vid,)).fetchone():
+            return vid, False
+        row = conn.execute("SELECT g.id FROM aliases a LEFT JOIN games g ON g.id = a.game_id"
+                           " WHERE a.id = ?", (vid,)).fetchone()
+    if row is None:
+        return None, False
+    return row[0], True
 
 
 # ===== 作成用の合言葉（出題者が /input で試合を作るため） =====
@@ -598,6 +661,33 @@ def admin_delete(game_id: str):
     return {"games": list_games()}
 
 
+class NewView(BaseModel):
+    id: str = ""
+
+
+@app.get("/admin/api/views", dependencies=[Depends(require_admin)])
+def admin_views():
+    return {"views": list_aliases()}
+
+
+@app.post("/admin/api/views", dependencies=[Depends(require_admin)])
+def admin_create_view(body: NewView):
+    with _lock:
+        try:
+            aid = create_alias(body.id)
+        except game.RuleError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+    return {"id": aid, "views": list_aliases()}
+
+
+@app.delete("/admin/api/views/{view_id}", dependencies=[Depends(require_admin)])
+def admin_delete_view(view_id: str):
+    with _lock:
+        if not delete_alias(view_id):
+            raise HTTPException(status_code=404, detail="閲覧用IDが見つかりません")
+    return {"views": list_aliases()}
+
+
 class CreateCode(BaseModel):
     code: str = ""
 
@@ -699,11 +789,19 @@ class Action(BaseModel):
     guide_match: str | None = None
     guide_rooms: list[str] | None = None
     guide_opponents: list[str] | None = None
+    # 閲覧用IDをこの試合に割り当てる（type="view"）
+    view_id: str | None = None
 
 
 @app.get("/input/{game_id}/api/state")
 def get_full_state(gid: str = Depends(require_input)):
     return snapshot(gid, full=True)
+
+
+@app.get("/input/{game_id}/api/views")
+def get_views(gid: str = Depends(require_input)):
+    """閲覧用IDの一覧と、それぞれがいま表示している試合（割り当ての選択肢）。"""
+    return {"views": [{"id": v["id"], "game_id": v["game_id"], "updated_at": v["updated_at"]} for v in list_aliases()]}
 
 
 def touch_input(gid, state):
@@ -755,6 +853,8 @@ def act(a: Action, gid: str = Depends(require_input)):
                 display["guide"] = game.set_guide(display["guide"], a.guide_show, a.guide_match,
                                                   a.guide_rooms, a.guide_opponents)
                 save_display(gid, display)
+            elif a.type == "view":
+                assign_alias(a.view_id or "", gid)
             elif a.type == "undo":
                 pop(gid)
             elif a.type == "reset":
@@ -811,17 +911,25 @@ def export(gid: str = Depends(require_input)):
 # --- 閲覧（認証なし） ---
 @app.get("/api/games/{game_id}/state")
 def get_state(game_id: str):
-    gid = norm_id(game_id)
-    if pw_hash_of(gid) is None:
+    vid = norm_id(game_id)
+    gid, is_alias = resolve_view(vid)
+    if gid is None:
+        if is_alias:  # 閲覧用IDはあるが試合が割り当てられていない。閲覧画面は「準備中」を出して待つ
+            return {"waiting": True, "view_id": vid, "version": "waiting"}
         raise HTTPException(status_code=404, detail="試合が見つかりません")
-    return snapshot(gid, full=False)
+    s = snapshot(gid, full=False)
+    if is_alias:
+        # 割り当て先が変わったら必ず描き直させる（版番号に試合IDを含める）
+        s["version"] = f"{gid}/{s['version']}"
+        s["view_id"] = vid
+    return s
 
 
 # ほかのルートと衝突しないよう最後に登録する
 @app.get("/{game_id}")
 def viewer_page(game_id: str, request: Request):
-    gid = norm_id(game_id)
-    if pw_hash_of(gid) is None:
+    gid, is_alias = resolve_view(norm_id(game_id))
+    if gid is None and not is_alias:
         return page("notfound.html", "static", status_code=404)
     request.state.frame_ok = True  # 閲覧画面は他サイトへの埋め込みを許す
     return page("viewer.html", "static")

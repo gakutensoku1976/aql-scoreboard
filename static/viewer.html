@@ -36,6 +36,8 @@
     </header>
     <div class="banner"></div>
     <div class="teams"></div>
+    <!-- 閲覧用ID（部屋の共通URL）に試合がまだ割り当てられていないとき -->
+    <p class="waiting" hidden></p>
   </div>
   <section class="log"><h2>判定の記録（新しい順）</h2><ol></ol></section>
   <div class="vfoot">
@@ -58,7 +60,18 @@
   const h1 = root.querySelector("h1");
   // 試合IDは URL の最後の部分（/score/<ID>）
   const gameId = decodeURIComponent(location.pathname.replace(/\/$/, "").split("/").pop()).toLowerCase();
+  const waiting = root.querySelector(".waiting");
   Board.poll(`api/games/${encodeURIComponent(gameId)}/state`, (s) => {
+    // 閲覧用ID（部屋の共通URL）で、試合がまだ割り当てられていない。割り当てられると次のポーリングで得点表示に変わる
+    root.classList.toggle("is-waiting", !!s.waiting);
+    waiting.hidden = !s.waiting;
+    if (s.waiting) {
+      h1.textContent = "AQL 得点状況（準備中）";
+      h1.classList.remove("has-title");
+      document.title = `${s.view_id} | AQL 得点状況（準備中）`;
+      waiting.textContent = `「${s.view_id}」に表示する試合はまだ選ばれていません。試合の入力画面で「閲覧用URL」からこの ID を選ぶと、ここに得点が表示されます。`;
+      return;
+    }
     // 試合名があれば見出しとタブ名に出す。無ければ既定の見出し
     h1.textContent = s.title || "AQL 得点状況";
     h1.classList.toggle("has-title", !!s.title);

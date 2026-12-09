@@ -831,3 +831,79 @@ def test_emblems_action_reset_undo_export(client):
 def test_emblem_input_fields_present(client):
     html = client.get("/input/t1").text
     assert 'id="e0"' in html and 'id="e1"' in html and 'id="emblems"' in html
+
+
+# ===== 閲覧用ID（部屋の共通URL） =====
+def make_view(c, vid):
+    return c.post("/admin/api/views", json={"id": vid})
+
+
+def test_view_id_create_rules(client):
+    r = make_view(client, " Room304 ")
+    assert r.status_code == 200 and r.json()["id"] == "room304"  # 小文字にそろえる
+    assert r.json()["views"] == [{"id": "room304", "game_id": None, "title": "", "created_at": r.json()["views"][0]["created_at"], "updated_at": None}]
+    assert make_view(client, "room304").status_code == 409  # 重複
+    assert make_view(client, "t1").status_code == 409  # 試合IDと同じ
+    assert make_view(client, "admin").status_code == 409  # 予約語
+    assert make_view(client, "bad id").status_code == 409
+    # 逆向き：閲覧用IDと同じ試合IDは作れない（管理者・出題者とも）
+    assert create(client, "room304", "pass-x").status_code == 409
+
+
+def test_view_id_assign_switches_viewer(client):
+    create(client, "t2", "pass-t2")
+    client.post("/input/t2/login", json={"password": "pass-t2"})
+    make_view(client, "Room304")
+    # 未割り当て：閲覧画面は開けて、状態は「準備中」
+    assert client.get("/Room304").status_code == 200
+    assert client.get("/api/games/room304/state").json() == {"waiting": True, "view_id": "room304", "version": "waiting"}
+    # t1 に割り当てると t1 の得点が見える
+    post(client, gid="t1", type="rename", names=["東海", "向陽"], title="第1試合")
+    assert post(client, gid="t1", type="view", view_id="ROOM304").status_code == 200
+    s1 = client.get("/api/games/room304/state").json()
+    assert s1["game_id"] == "t1" and s1["title"] == "第1試合" and s1["view_id"] == "room304"
+    assert s1["version"].startswith("t1/")
+    assert "log" not in s1 and "question" not in s1  # 閲覧用の応答（表示OFFの項目は含まない）
+    # t2 が後から割り当てると t2 に切り替わる（後勝ち）。版番号も変わる
+    assert post(client, gid="t2", type="view", view_id="room304").status_code == 200
+    s2 = client.get("/api/games/room304/state").json()
+    assert s2["game_id"] == "t2" and s2["version"] != s1["version"]
+    # 入力画面の一覧
+    assert client.get("/input/t1/api/views").json()["views"][0]["game_id"] == "t2"
+    # 試合の個別URLは今までどおり
+    assert client.get("/api/games/t1/state").json()["game_id"] == "t1"
+    # 無い閲覧用IDには割り当てられない（入力画面からは作れない）
+    assert post(client, gid="t1", type="view", view_id="room999").status_code == 409
+    assert client.get("/api/games/room999/state").status_code == 404
+
+
+def test_view_id_requires_login_and_admin(app_module, client):
+    make_view(client, "room304")
+    other = TestClient(app_module.app)
+    assert other.post("/input/t1/api/action", json={"type": "view", "view_id": "room304"}).status_code == 401
+    assert other.get("/input/t1/api/views").status_code == 401
+    assert other.get("/admin/api/views").status_code == 401
+    assert make_view(other, "room305").status_code == 401
+    assert other.delete("/admin/api/views/room304").status_code == 401
+    # 閲覧は認証なし
+    assert other.get("/api/games/room304/state").status_code == 200
+
+
+def test_view_id_delete_and_game_delete(client):
+    make_view(client, "room304")
+    post(client, type="view", view_id="room304")
+    # 試合を消すと閲覧用IDは残り、未割り当て（準備中）に戻る
+    assert client.delete("/admin/api/games/t1").status_code == 200
+    assert client.get("/api/games/room304/state").json()["waiting"] is True
+    assert client.get("/admin/api/views").json()["views"][0]["game_id"] is None
+    # 閲覧用IDを消すと見つからない
+    assert client.delete("/admin/api/views/Room304").status_code == 200
+    assert client.get("/api/games/room304/state").status_code == 404
+    assert client.get("/room304").status_code == 404
+    assert client.delete("/admin/api/views/room304").status_code == 404
+
+
+def test_view_id_ui_present(client):
+    assert 'id="fold-view"' in client.get("/input/t1").text
+    assert 'id="viewform"' in client.get("/admin").text
+    assert 'class="waiting"' in client.get("/t1").text

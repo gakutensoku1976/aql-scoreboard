@@ -126,11 +126,11 @@ flowchart LR
 | 画面 | URL | 主な部品 | データの取り方 |
 |---|---|---|---|
 | 試合IDの入力欄 | `/` | `index.html` | なし（`/<ID>` へ移る） |
-| 閲覧画面 | `/<ID>` | `viewer.html` ＋ `board.js` | `GET /api/games/<ID>/state` を1秒ごと（タブが表に戻ったとき・焦点が戻ったときはすぐ） |
+| 閲覧画面 | `/<ID>`（試合ID または閲覧用ID） | `viewer.html` ＋ `board.js` | `GET /api/games/<ID>/state` を1秒ごと（タブが表に戻ったとき・焦点が戻ったときはすぐ） |
 | 出題者の入口 | `/input` | `input_entry.html` | `POST /input`（作成） |
-| 入力画面 | `/input/<ID>` | `input.html` ＋ `board.js` | `GET /input/<ID>/api/state` を1.5秒ごと、`POST …/api/action` |
+| 入力画面 | `/input/<ID>` | `input.html` ＋ `board.js` | `GET /input/<ID>/api/state` を1.5秒ごと、`POST …/api/action`。閲覧用IDの一覧は `GET …/api/views` を欄を開いたとき・割り当て後・15秒ごと |
 | ログイン | `/input/<ID>`・`/admin`（未ログイン時） | `login.html` | `POST …/login` |
-| 管理者画面 | `/admin` | `admin.html` | `GET /admin/api/games` を5秒ごと |
+| 管理者画面 | `/admin` | `admin.html` | `GET /admin/api/games`・`GET /admin/api/views` を5秒ごと |
 | マニュアル | `/manual` | `manual.html` | なし |
 
 `board.js` の主な役割:
@@ -145,15 +145,18 @@ flowchart LR
 
 | メソッド | パス | 認証 | 内容 |
 |---|---|---|---|
-| GET | `/api/games/<ID>/state` | なし | 閲覧用の状態。表示 OFF の項目（問題数・判定の記録）は含めない |
+| GET | `/api/games/<ID>/state` | なし | 閲覧用の状態。表示 OFF の項目（問題数・判定の記録）は含めない。`<ID>` が閲覧用IDなら割り当て先の試合の状態（`version` の前に `<試合ID>/`、`view_id` を足す）、未割り当てなら `{"waiting": true, "view_id", "version": "waiting"}` |
 | POST | `/input` | 作成用の合言葉 | 試合を作り、その試合にログインした状態にする |
 | POST | `/input/<ID>/login`・`/logout` | 入力用パスワード | ログイン・ログアウト |
 | GET | `/input/<ID>/api/state` | 入力 | 入力用の状態（すべての項目） |
 | POST | `/input/<ID>/api/action` | 入力 | 操作（下の表）。応答は操作後の入力用の状態 |
 | GET | `/input/<ID>/api/export` | 入力 | 試合記録（JSON ファイル） |
+| GET | `/input/<ID>/api/views` | 入力 | 閲覧用IDの一覧と、それぞれがいま表示している試合 |
 | POST | `/admin/login`・`/logout` | 管理者パスワード | ログイン・ログアウト |
 | GET・POST | `/admin/api/games` | 管理者 | 一覧・作成 |
 | DELETE | `/admin/api/games/<ID>` | 管理者 | 削除 |
+| GET・POST | `/admin/api/views` | 管理者 | 閲覧用IDの一覧・作成 |
+| DELETE | `/admin/api/views/<ID>` | 管理者 | 閲覧用IDの削除（試合は消さない） |
 | GET・PUT・DELETE | `/admin/api/create-code` | 管理者 | 作成用の合言葉の状態・設定・解除 |
 
 エラーは `{"detail": "…"}`。主な状態コード: 401（ログインが要る・パスワード違い）、404（試合がない）、409（ルール上できない操作・入力の誤り）、429（失敗が続いて一時停止中）、503（照合が混み合っている）、403（作成を受け付けていない）。
@@ -173,6 +176,7 @@ flowchart LR
 | `question_limit` | `no_question_limit` | 40問で終了しない | 対象 |
 | `display` | `show_question`・`show_log` | 閲覧画面に出す項目 | 対象外 |
 | `guide` | `guide_show`・`guide_match`・`guide_rooms`・`guide_opponents` | 次の部屋の案内（表示・非表示と内容。部屋が1つも無いと表示できない） | 対象外 |
+| `view` | `view_id` | 閲覧用IDをこの試合に割り当てる（後勝ち。無い閲覧用IDは 409） | 対象外 |
 
 ## 7. データ構造
 
@@ -182,6 +186,7 @@ flowchart LR
 erDiagram
     games ||--o{ states : "試合ごとの履歴"
     games ||--o| settings : "表示設定"
+    games |o--o{ aliases : "閲覧用ID（部屋の共通URL）"
     games {
         TEXT id PK "試合ID（小文字・英数字と - _）"
         TEXT pw_hash "入力用パスワードの scrypt ハッシュ"
@@ -199,6 +204,12 @@ erDiagram
         INTEGER rev "変更のたびに +1"
         TEXT body "show_question・show_log・guide（JSON）"
     }
+    aliases {
+        TEXT id PK "閲覧用ID（試合IDと同じ規則。試合IDとは重ならない）"
+        TEXT game_id "表示する試合ID（NULL=未割り当て）"
+        TEXT created_at "作成日時"
+        TEXT updated_at "最後に割り当てた日時"
+    }
     meta {
         TEXT key PK "secret（署名鍵）・create_code（合言葉）"
         TEXT value "値（合言葉はハッシュと設定日時の JSON）"
@@ -210,6 +221,7 @@ erDiagram
   - リセットは、その試合の行をすべて消して最初の状態を1行入れる。
   - 1試合（40問程度）で数十行、1行は数KB なので、量は問題にならない。
 - `settings` は `states` と別に持つので、取り消し・リセットの影響を受けない。
+- `aliases` は管理者が作成・削除し、入力画面の `view` 操作で `game_id` を書き換える（後勝ち）。試合を削除すると、その試合を指す行は `game_id` を NULL に戻す（閲覧用IDは残る）。
 - `last_input_at` は `games` に持つので、リセット・取り消しでは戻らない（削除の判断に使う）。
 - `legacy_states`・`legacy_settings` は1試合版の DB を移行したときの名残で、アプリは読まない。
 - `meta` の `secret` は、環境変数 `SECRET_KEY` がないときに初回に作る署名鍵。
