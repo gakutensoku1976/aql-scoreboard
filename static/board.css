@@ -268,7 +268,17 @@ header.bar .hright { display: flex; align-items: center; gap: 12px; }
 /* ===== 次の部屋の案内（閲覧画面に重ねて出す。出題者が入力画面で出し入れする） =====
    会場の遠くからも読めるよう、画面のほぼ全体を使い、文字も大きくする */
 .guide { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
-  padding: 2vmin; background: rgba(0, 0, 0, .6); }
+  padding: 2vmin; background: rgba(0, 0, 0, .6); cursor: pointer; }
+/* 閲覧者が閉じられることを小さく示す（会場の画面で目立たないよう控えめに） */
+.guide .ghint { margin: 1.2em 0 0; text-align: center; font-size: clamp(11px, 1.6vmin, 18px); color: var(--muted); }
+/* 案内を閉じている間の「次の部屋の案内を表示」ボタン（画面の下の中央） */
+.guide-reopen { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 40;
+  font: inherit; font-size: 14px; font-weight: 700; padding: 8px 18px; border-radius: 999px; cursor: pointer;
+  color: var(--panel); background: var(--ink); border: 0; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); opacity: .85; }
+.guide-reopen[hidden] { display: none; }
+.is-waiting .guide-reopen { display: none !important; }
+/* ☰メニューは案内より上に出す（案内の表示中も表示モード・画面構成を変えられる） */
+.menu { z-index: 60; }
 .guide .gpanel { width: 96vw; min-height: 72vh; max-height: 100%; overflow: auto; display: flex; flex-direction: column; justify-content: center;
   background: var(--panel); color: var(--ink); border-radius: var(--radius); border-top: 12px solid var(--ink);
   padding: clamp(20px, 4vmin, 64px) clamp(16px, 4vmin, 72px); box-shadow: 0 12px 40px rgba(0, 0, 0, .35); }

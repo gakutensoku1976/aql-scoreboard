@@ -16,6 +16,7 @@ URL（本番では先頭に /score が付く）
                  X-Forwarded-For の後ろからこの段数だけ戻って取る（前の方は利用者が偽れるので使わない）
   DB_PATH        SQLite ファイル（既定 "data/scoreboard.db"）
   MAX_QUESTIONS  規定問題数（既定 40）
+  VIEW_CACHE_TTL 閲覧用 API の応答を使い回す秒数（既定 1.0。0 で使い回さない）。書き込みがあればすぐ捨てる
 """
 
 import hashlib
@@ -32,7 +33,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -44,6 +46,7 @@ TRUSTED_PROXIES = int(os.environ.get("TRUSTED_PROXIES", "0"))
 DB_PATH = os.environ.get("DB_PATH", "data/scoreboard.db")
 MAX_QUESTIONS = int(os.environ.get("MAX_QUESTIONS", "40"))
 STATIC = Path(__file__).parent / "static"
+VIEW_CACHE_TTL = float(os.environ.get("VIEW_CACHE_TTL", "1.0"))
 
 _lock = threading.Lock()
 # 記録の時刻は日本時間（コンテナの TZ 設定や tzdata に頼らない）
@@ -619,6 +622,58 @@ async def trailing_slash(request, call_next):
     return await call_next(request)
 
 
+# ===== 閲覧用 API の応答の使い回し =====
+# 閲覧画面は1秒ごとに取りに来るので、端末が多いと同じ試合の同じ応答を何度も作ることになる。
+# 作った応答（JSON の文字列）を VIEW_CACHE_TTL 秒だけ使い回す。書き込み（GET・HEAD 以外）があるたびに
+# 世代を上げ、世代の違う応答は使わない（操作はすぐ閲覧画面に届く）。作っている間に世代が変わったら保存しない
+_view_cache = {}  # 閲覧の ID → (世代, 作った時刻, 本文)
+_view_gen = 0
+_view_lock = threading.Lock()
+VIEW_CACHE_MAX = 512  # 覚えておく ID の数の上限（越えたら全部捨てる）
+
+
+def view_cache_get(vid):
+    if VIEW_CACHE_TTL <= 0:
+        return None
+    with _view_lock:
+        hit = _view_cache.get(vid)
+        if hit and hit[0] == _view_gen and time.monotonic() - hit[1] < VIEW_CACHE_TTL:
+            return hit[2]
+    return None
+
+
+def view_cache_gen():
+    with _view_lock:
+        return _view_gen
+
+
+def view_cache_put(vid, gen, body):
+    if VIEW_CACHE_TTL <= 0:
+        return
+    with _view_lock:
+        if gen != _view_gen:
+            return
+        if len(_view_cache) >= VIEW_CACHE_MAX:
+            _view_cache.clear()
+        _view_cache[vid] = (gen, time.monotonic(), body)
+
+
+def view_cache_bump():
+    global _view_gen
+    with _view_lock:
+        _view_gen += 1
+        _view_cache.clear()
+
+
+@app.middleware("http")
+async def bump_view_cache(request, call_next):
+    """書き込みの操作が終わったら、閲覧用 API の使い回しをやめる（次の取得で作り直す）。"""
+    response = await call_next(request)
+    if request.method not in ("GET", "HEAD"):
+        view_cache_bump()
+    return response
+
+
 @app.middleware("http")
 async def no_cache(request, call_next):
     # 画面の更新や得点の変化がすぐ届くよう、ブラウザには毎回サーバーへ確認させる
@@ -976,19 +1031,33 @@ def export(gid: str = Depends(require_input)):
 
 # --- 閲覧（認証なし） ---
 @app.get("/api/games/{game_id}/state")
-def get_state(game_id: str):
+async def get_state(game_id: str):
+    # 使い回せるときはその場で返す（スレッドに渡さない）。作り直すとき（DB を読む）だけスレッドで動かす
     vid = norm_id(game_id)
+    body = view_cache_get(vid)
+    if body is None:
+        body = await run_in_threadpool(build_state, vid)
+    return Response(content=body, media_type="application/json")
+
+
+def build_state(vid):
+    """閲覧用 API の応答（JSON の文字列）を作って覚えておく。"""
+    gen = view_cache_gen()
     gid, is_alias = resolve_view(vid)
     if gid is None:
-        if is_alias:  # 閲覧用IDはあるが試合が割り当てられていない。閲覧画面は「準備中」を出して待つ
-            return {"waiting": True, "view_id": vid, "version": "waiting"}
-        raise HTTPException(status_code=404, detail="試合が見つかりません")
-    s = snapshot(gid, full=False)
-    if is_alias:
-        # 割り当て先が変わったら必ず描き直させる（版番号に試合IDを含める）
-        s["version"] = f"{gid}/{s['version']}"
-        s["view_id"] = vid
-    return s
+        if not is_alias:
+            raise HTTPException(status_code=404, detail="試合が見つかりません")
+        # 閲覧用IDはあるが試合が割り当てられていない。閲覧画面は「準備中」を出して待つ
+        s = {"waiting": True, "view_id": vid, "version": "waiting"}
+    else:
+        s = snapshot(gid, full=False)
+        if is_alias:
+            # 割り当て先が変わったら必ず描き直させる（版番号に試合IDを含める）
+            s["version"] = f"{gid}/{s['version']}"
+            s["view_id"] = vid
+    body = json.dumps(s, ensure_ascii=False, separators=(",", ":")).encode()
+    view_cache_put(vid, gen, body)
+    return body
 
 
 # ほかのルートと衝突しないよう最後に登録する

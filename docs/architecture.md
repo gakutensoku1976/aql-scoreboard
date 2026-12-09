@@ -297,6 +297,8 @@ erDiagram
 | `game_id`・`display` | 試合ID・表示設定 |
 | `version` | `"<states の最新行の id>.<settings の rev>"`。画面はこれが変わったときだけ描き直す |
 
+閲覧用（`/api/games/<ID>/state`）の応答は、作った JSON を `VIEW_CACHE_TTL` 秒（既定1秒）使い回す（端末が多くても同じ応答を作り直さない）。GET・HEAD 以外の要求が終わるたびに世代を上げて捨て、作っている途中で世代が変わった応答は保存しない。使い回せるときはスレッドに渡さずに返す。
+
 閲覧用（`/api/games/<ID>/state`）では、`display.show_question` が OFF なら `question`・`max_questions` と記録の問題番号を、`show_log` が OFF なら `log` を外す。`last` は表示設定に関係なく返す。次の部屋の案内（`display.guide`）は、表示中でなければ `{"show": false}` だけにする。
 
 ### 7.4 試合記録（`/input/<ID>/api/export`）
@@ -388,6 +390,7 @@ sequenceDiagram
 | `TRUSTED_PROXIES` | `0` | 前に立つプロキシの段数（本番は CloudFront と nginx の `2`） |
 | `DB_PATH` | `data/scoreboard.db` | SQLite のファイル |
 | `MAX_QUESTIONS` | `40` | 規定問題数 |
+| `VIEW_CACHE_TTL` | `1.0` | 閲覧用 API（`/api/games/<ID>/state`）の応答を使い回す秒数。書き込みの操作があればすぐ捨てるので、反映は遅れない。`0` で使い回さない |
 
 ## 10. 設計上の決めごと
 

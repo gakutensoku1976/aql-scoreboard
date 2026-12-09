@@ -66,18 +66,52 @@ const Board = (() => {
 
   // 次の部屋の案内（閲覧画面だけ。.guide の要素がある画面に重ねて出す）。
   // 「次は第n試合」と、チームごとに「チーム名 → 部屋（vs 相手）」。部屋が空欄のチームは出さない。並びは画面のチームの並びに合わせる
+  // 閲覧者は案内を押す（Esc）と、その端末だけで一時的に閉じられる。閉じている間は画面の下に「次の部屋の案内を表示」の
+  // ボタンを出し、それか画面（メニュー・リンク・ボタン以外）を押すと、また出す。案内の中身（試合・部屋・相手・校名）が変わったときも出す
+  let guideKey = "", guideDismissed = "", guideLast = null;
+  function bindGuide(root, el) {
+    el.dataset.bound = "1";
+    const reopen = document.createElement("button");
+    reopen.type = "button";
+    reopen.className = "guide-reopen no-shot";
+    reopen.hidden = true;
+    reopen.textContent = "次の部屋の案内を表示";
+    root.appendChild(reopen);
+    const dismiss = () => { guideDismissed = guideKey; el.hidden = true; reopen.hidden = false; };
+    const show = () => { guideDismissed = ""; if (guideLast) renderGuide(...guideLast); };
+    el.addEventListener("click", dismiss);
+    reopen.addEventListener("click", show);
+    // 画面を押しても出す（閉じたときの同じ押下・メニュー・リンク・ほかのボタンは除く。メニューが開いているときの
+    // 外側の押下はメニューを閉じるだけ。閲覧画面のメニューを閉じる処理より先に見る）
+    document.addEventListener("click", (e) => {
+      if (reopen.hidden || document.querySelector("details.menu[open]")) return;
+      if (e.target.closest(".guide, .menu, a, button, input, select, label, dialog")) return;
+      show();
+    }, true);
+    // メニューが開いているときの Esc はメニューを閉じるだけにする（閲覧画面の Esc の処理より先に見る）
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !el.hidden && !document.querySelector("details.menu[open]")) dismiss();
+    }, true);
+  }
   function renderGuide(root, s) {
     const el = root.querySelector(".guide");
     if (!el) return;
+    if (!el.dataset.bound) bindGuide(root, el);
+    const reopen = root.querySelector(".guide-reopen");
+    guideLast = [root, s];
     const g = s.display && s.display.guide;
-    if (!g || !g.show) { el.hidden = true; el.innerHTML = ""; return; }
+    if (!g || !g.show) { el.hidden = true; el.innerHTML = ""; guideKey = ""; reopen.hidden = true; return; }
+    guideKey = JSON.stringify([g.match, g.rooms, g.opponents, s.teams.map((t) => t.name)]);
+    if (guideKey === guideDismissed) { el.hidden = true; reopen.hidden = false; return; }
+    reopen.hidden = true;
     // 行の分け方は固定（標準・横長は「校名 → 部屋」「（vs 相手）」の2行、縦長は「校名 →」「部屋」「（vs 相手）」の3行）。
     // 行の中では折り返さず、入りきらない行は横に縮める（fitGuide）
     const rows = (layout.swap ? [1, 0] : [0, 1]).filter((i) => g.rooms[i]).map((i) =>
       `<li data-i="${i}"><span class="gmain"><span class="gtl"><span class="gteam">${esc(s.teams[i].name)}</span>` +
       `<span class="garrow" aria-hidden="true">→</span></span><span class="groom">${esc(g.rooms[i])}</span></span>` +
       `${g.opponents[i] ? `<span class="gvs">（vs ${esc(g.opponents[i])}）</span>` : ""}</li>`);
-    el.innerHTML = `<div class="gpanel" role="status"><h2>${g.match ? `次は${esc(g.match)}` : "次の試合"}</h2><ul>${rows.join("")}</ul></div>`;
+    el.innerHTML = `<div class="gpanel" role="status"><h2>${g.match ? `次は${esc(g.match)}` : "次の試合"}</h2><ul>${rows.join("")}</ul>` +
+      `<p class="ghint no-shot">押すと閉じます（この画面だけ。閉じた後は画面を押すとまた出ます）</p></div>`;
     el.hidden = false;
     fitGuide(root);
   }

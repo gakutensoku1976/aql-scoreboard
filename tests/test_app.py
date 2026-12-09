@@ -996,3 +996,54 @@ def test_create_game_clears_stale_alias(app_module, client):
 def test_input_view_select_has_no_default(client):
     html = client.get("/input/t1").text
     assert "選んでください" in html and 'id="view_deny"' in html and "confirm(" in html
+
+
+# ===== 閲覧用 API の応答の使い回し =====
+def test_view_cache_reuses_and_write_invalidates(app_module, client):
+    calls = []
+    orig = app_module.snapshot
+    app_module.snapshot = lambda gid, full: (calls.append(gid), orig(gid, full))[1]
+    try:
+        v1 = client.get("/api/games/t1/state").json()
+        v2 = client.get("/api/games/t1/state").json()
+        assert v1 == v2 and len(calls) == 1  # 2回目は使い回し
+        # 書き込みがあれば、次の取得は作り直す（操作はすぐ届く）
+        post(client, type="correct", team=0, seat=0)
+        v3 = client.get("/api/games/t1/state").json()
+        assert v3["version"] != v1["version"] and v3["teams"][0]["seats"][0]["score"] == 2
+        # 閲覧用IDも同じ
+        make_view(client, "room304")
+        assert client.get("/api/games/room304/state").json()["waiting"] is True
+        post(client, type="view", view_id="room304")
+        assert client.get("/api/games/room304/state").json()["game_id"] == "t1"
+    finally:
+        app_module.snapshot = orig
+
+
+def test_view_cache_expires_and_can_be_disabled(app_module, client, monkeypatch):
+    client.get("/api/games/t1/state")
+    with app_module._conn() as conn:  # API を通らない書き換え（世代は上がらない）
+        conn.execute("UPDATE states SET body = json_set(body, '$.title', '直接') WHERE game_id = 't1'")
+    assert client.get("/api/games/t1/state").json()["title"] == ""  # TTL の間は使い回す
+    monkeypatch.setattr(app_module, "VIEW_CACHE_TTL", 0)
+    assert client.get("/api/games/t1/state").json()["title"] == "直接"
+
+
+def test_view_cache_not_stored_if_written_meanwhile(app_module, client):
+    gen = app_module.view_cache_gen()
+    app_module.view_cache_bump()  # 応答を作っている間に書き込みがあった
+    app_module.view_cache_put("t1", gen, b'{"stale":true}')
+    assert app_module.view_cache_get("t1") is None
+    assert "stale" not in client.get("/api/games/t1/state").json()
+
+
+def test_view_cache_404_and_headers(client):
+    assert client.get("/api/games/nothing/state").status_code == 404
+    r = client.get("/api/games/t1/state")
+    assert r.headers["content-type"].startswith("application/json") and "no-cache" in r.headers["cache-control"]
+    assert client.head("/api/games/t1/state").status_code == 200
+
+
+def test_viewer_guide_can_be_dismissed(client):
+    js = client.get("/static/board.js").text
+    assert "guideDismissed" in js and "押すと閉じます" in js and "次の部屋の案内を表示" in js  # 閉じた後に出し直すボタン
