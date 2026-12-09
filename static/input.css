@@ -139,3 +139,4 @@ details.fold > .names, details.fold > .display { margin: 10px 0 0; background: n
 .viewbox button:disabled, .viewbox select:disabled { opacity: .45; cursor: default; }
 .viewbox .vurl { font-size: 14px; overflow-wrap: anywhere; }
 .viewbox .note { font-size: 12px; color: var(--muted); }
+.viewbox .vdeny { margin: 0; font-size: 14px; font-weight: 600; color: var(--ng, #b42318); }

@@ -81,6 +81,10 @@ def _conn():
             # game_id が NULL なら未割り当て
             conn.execute("CREATE TABLE IF NOT EXISTS aliases (id TEXT PRIMARY KEY, game_id TEXT,"
                          " created_at TEXT NOT NULL, updated_at TEXT)")
+            # 割り当ての履歴（誰がいつどの試合に向けたか。乗っ取り・誤操作を後から追うため）。閲覧用IDごとに新しい方から残す
+            conn.execute("CREATE TABLE IF NOT EXISTS alias_log (id INTEGER PRIMARY KEY AUTOINCREMENT, alias TEXT NOT NULL,"
+                         " prev_game TEXT, game_id TEXT, by TEXT NOT NULL, ip TEXT, at TEXT NOT NULL)")
+            conn.execute("CREATE INDEX IF NOT EXISTS alias_log_alias ON alias_log (alias, id)")
             # 誰が作った試合か（admin=管理者画面、input=出題者の入口で合言葉を使って作成）
             if "created_by" not in [r[1] for r in conn.execute("PRAGMA table_info(games)")]:
                 conn.execute("ALTER TABLE games ADD COLUMN created_by TEXT NOT NULL DEFAULT 'admin'")
@@ -236,6 +240,8 @@ def create_game(gid, pw, title="", created_by="admin"):
             raise game.RuleError(f"「{gid}」は閲覧用IDとして使われています")
         conn.execute("DELETE FROM states WHERE game_id = ?", (gid,))
         conn.execute("DELETE FROM settings WHERE game_id = ?", (gid,))
+        # 同じIDの古い試合を指したままの閲覧用IDがあれば外す（新しい試合を確認なしに出さない）
+        conn.execute("UPDATE aliases SET game_id = NULL WHERE game_id = ?", (gid,))
         if created_by != "admin" and conn.execute("SELECT COUNT(*) FROM games").fetchone()[0] >= MAX_GAMES:
             raise game.RuleError(f"試合の数が上限（{MAX_GAMES}件）に達しています。運営に連絡してください")
         conn.execute("INSERT INTO games (id, pw_hash, created_at, created_by) VALUES (?, ?, ?, ?)",
@@ -249,8 +255,12 @@ def delete_game(gid):
         n = conn.execute("DELETE FROM games WHERE id = ?", (gid,)).rowcount
         conn.execute("DELETE FROM states WHERE game_id = ?", (gid,))
         conn.execute("DELETE FROM settings WHERE game_id = ?", (gid,))
-        # その試合を表示していた閲覧用IDは残し、未割り当てに戻す
-        conn.execute("UPDATE aliases SET game_id = NULL, updated_at = ? WHERE game_id = ?", (now_jst().isoformat(), gid))
+        # その試合を表示していた閲覧用IDは残し、未割り当てに戻す（履歴には「試合の削除」として残す）
+        now = now_jst().isoformat()
+        for (aid,) in conn.execute("SELECT id FROM aliases WHERE game_id = ?", (gid,)).fetchall():
+            conn.execute("INSERT INTO alias_log (alias, prev_game, game_id, by, ip, at) VALUES (?, ?, NULL, 'delete', NULL, ?)",
+                         (aid, gid, now))
+        conn.execute("UPDATE aliases SET game_id = NULL, updated_at = ? WHERE game_id = ?", (now, gid))
     with _fail_lock:
         for k in [k for k in _failures if k.startswith(f"in:{gid}|")]:
             _failures.pop(k, None)
@@ -293,28 +303,62 @@ def create_alias(aid):
 
 
 def delete_alias(aid):
+    aid = norm_id(aid)
     with _conn() as conn:
-        return conn.execute("DELETE FROM aliases WHERE id = ?", (norm_id(aid),)).rowcount > 0
+        conn.execute("DELETE FROM alias_log WHERE alias = ?", (aid,))
+        return conn.execute("DELETE FROM aliases WHERE id = ?", (aid,)).rowcount > 0
 
 
-def list_aliases():
+ALIAS_LOG_KEEP = 100  # 閲覧用IDごとに残す履歴の件数
+
+
+def list_aliases(history=0, titles=True):
+    """閲覧用IDの一覧。history>0 なら新しい方から history 件の割り当て履歴を付ける（管理者画面用）。"""
     with _conn() as conn:
-        rows = conn.execute("SELECT a.id, a.game_id, a.created_at, a.updated_at, g.id IS NOT NULL"
+        rows = conn.execute("SELECT a.id, g.id, a.created_at, a.updated_at"
                             " FROM aliases a LEFT JOIN games g ON g.id = a.game_id ORDER BY a.id").fetchall()
+        logs = {aid: conn.execute("SELECT prev_game, game_id, by, ip, at FROM alias_log WHERE alias = ?"
+                                  " ORDER BY id DESC LIMIT ?", (aid, history)).fetchall()
+                for aid, *_ in rows} if history else {}
     out = []
-    for aid, gid, created, updated, exists in rows:
-        title = load(gid)[0].get("title", "") if gid and exists else ""
-        out.append({"id": aid, "game_id": gid if exists else None, "title": title,
-                    "created_at": created, "updated_at": updated})
+    for aid, gid, created, updated in rows:
+        v = {"id": aid, "game_id": gid, "created_at": created, "updated_at": updated}
+        if titles:
+            v["title"] = load(gid)[0].get("title", "") if gid else ""
+        if history:
+            v["history"] = [{"prev": p, "game_id": g, "by": b, "ip": ip, "at": at} for p, g, b, ip, at in logs[aid]]
+        out.append(v)
     return out
 
 
-def assign_alias(aid, gid):
+def can_assign(gid):
+    """入力画面から閲覧用IDを割り当てられる試合か。管理者が作った試合だけ（合言葉で作った試合からは
+    部屋の共通URL（会場の画面）を奪えないようにする）。"""
     with _conn() as conn:
-        n = conn.execute("UPDATE aliases SET game_id = ?, updated_at = ? WHERE id = ?",
-                         (gid, now_jst().isoformat(), norm_id(aid))).rowcount
-    if not n:
-        raise game.RuleError("その閲覧用IDはありません（運営に作成を頼んでください）")
+        row = conn.execute("SELECT created_by FROM games WHERE id = ?", (gid,)).fetchone()
+    return row is not None and row[0] == "admin"
+
+
+def assign_alias(aid, gid, by, ip=None):
+    """閲覧用ID aid を試合 gid に向ける（gid=None は未割り当てに戻す）。by は "input"（その試合の入力画面）
+    または "admin"。呼び出し側で _lock を取っていること。"""
+    aid = norm_id(aid)
+    with _conn() as conn:
+        row = conn.execute("SELECT game_id FROM aliases WHERE id = ?", (aid,)).fetchone()
+        if row is None:
+            raise game.RuleError("その閲覧用IDはありません（運営に作成を頼んでください）")
+        if gid is not None:
+            g = conn.execute("SELECT created_by FROM games WHERE id = ?", (gid,)).fetchone()
+            if g is None:
+                raise game.RuleError("試合が見つかりません")
+            if by != "admin" and g[0] != "admin":
+                raise game.RuleError("この試合は閲覧用URLを使えません（運営が作った試合だけが使えます）")
+        now = now_jst().isoformat()
+        conn.execute("UPDATE aliases SET game_id = ?, updated_at = ? WHERE id = ?", (gid, now, aid))
+        conn.execute("INSERT INTO alias_log (alias, prev_game, game_id, by, ip, at) VALUES (?, ?, ?, ?, ?, ?)",
+                     (aid, row[0], gid, by, ip, now))
+        conn.execute("DELETE FROM alias_log WHERE alias = ? AND id NOT IN"
+                     " (SELECT id FROM alias_log WHERE alias = ? ORDER BY id DESC LIMIT ?)", (aid, aid, ALIAS_LOG_KEEP))
 
 
 def resolve_view(vid):
@@ -665,9 +709,27 @@ class NewView(BaseModel):
     id: str = ""
 
 
+ADMIN_VIEW_HISTORY = 10  # 管理者画面に出す割り当て履歴の件数
+
+
 @app.get("/admin/api/views", dependencies=[Depends(require_admin)])
 def admin_views():
-    return {"views": list_aliases()}
+    return {"views": list_aliases(ADMIN_VIEW_HISTORY)}
+
+
+class ViewAssign(BaseModel):
+    game_id: str | None = None
+
+
+@app.put("/admin/api/views/{view_id}", dependencies=[Depends(require_admin)])
+def admin_assign_view(view_id: str, body: ViewAssign, request: Request):
+    """管理者による割り当て（合言葉で作った試合にも向けられる）。game_id=None は未割り当てに戻す。"""
+    with _lock:
+        try:
+            assign_alias(view_id, norm_id(body.game_id) if body.game_id else None, "admin", client_ip(request))
+        except game.RuleError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+    return {"views": list_aliases(ADMIN_VIEW_HISTORY)}
 
 
 @app.post("/admin/api/views", dependencies=[Depends(require_admin)])
@@ -677,7 +739,7 @@ def admin_create_view(body: NewView):
             aid = create_alias(body.id)
         except game.RuleError as e:
             raise HTTPException(status_code=409, detail=str(e))
-    return {"id": aid, "views": list_aliases()}
+    return {"id": aid, "views": list_aliases(ADMIN_VIEW_HISTORY)}
 
 
 @app.delete("/admin/api/views/{view_id}", dependencies=[Depends(require_admin)])
@@ -685,7 +747,7 @@ def admin_delete_view(view_id: str):
     with _lock:
         if not delete_alias(view_id):
             raise HTTPException(status_code=404, detail="閲覧用IDが見つかりません")
-    return {"views": list_aliases()}
+    return {"views": list_aliases(ADMIN_VIEW_HISTORY)}
 
 
 class CreateCode(BaseModel):
@@ -801,7 +863,8 @@ def get_full_state(gid: str = Depends(require_input)):
 @app.get("/input/{game_id}/api/views")
 def get_views(gid: str = Depends(require_input)):
     """閲覧用IDの一覧と、それぞれがいま表示している試合（割り当ての選択肢）。"""
-    return {"views": [{"id": v["id"], "game_id": v["game_id"], "updated_at": v["updated_at"]} for v in list_aliases()]}
+    return {"can_assign": can_assign(gid),
+            "views": [{"id": v["id"], "game_id": v["game_id"], "updated_at": v["updated_at"]} for v in list_aliases(titles=False)]}
 
 
 def touch_input(gid, state):
@@ -820,8 +883,11 @@ def annotate_last(prev, new):
 
 
 @app.post("/input/{game_id}/api/action")
-def act(a: Action, gid: str = Depends(require_input)):
+def act(a: Action, request: Request, gid: str = Depends(require_input)):
     with _lock:
+        # ログインの確認（require_input）はロックの外。待っている間に試合が削除されていたら何もしない
+        if pw_hash_of(gid) is None:
+            raise HTTPException(status_code=404, detail="試合が見つかりません")
         try:
             state, _ = load(gid)
             if a.type in ("correct", "wrong", "through"):
@@ -854,7 +920,7 @@ def act(a: Action, gid: str = Depends(require_input)):
                                                   a.guide_rooms, a.guide_opponents)
                 save_display(gid, display)
             elif a.type == "view":
-                assign_alias(a.view_id or "", gid)
+                assign_alias(a.view_id or "", gid, "input", client_ip(request))
             elif a.type == "undo":
                 pop(gid)
             elif a.type == "reset":

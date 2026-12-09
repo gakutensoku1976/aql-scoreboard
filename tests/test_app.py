@@ -841,7 +841,8 @@ def make_view(c, vid):
 def test_view_id_create_rules(client):
     r = make_view(client, " Room304 ")
     assert r.status_code == 200 and r.json()["id"] == "room304"  # 小文字にそろえる
-    assert r.json()["views"] == [{"id": "room304", "game_id": None, "title": "", "created_at": r.json()["views"][0]["created_at"], "updated_at": None}]
+    v = r.json()["views"][0]
+    assert (v["id"], v["game_id"], v["title"], v["updated_at"], v["history"]) == ("room304", None, "", None, [])
     assert make_view(client, "room304").status_code == 409  # 重複
     assert make_view(client, "t1").status_code == 409  # 試合IDと同じ
     assert make_view(client, "admin").status_code == 409  # 予約語
@@ -907,3 +908,91 @@ def test_view_id_ui_present(client):
     assert 'id="fold-view"' in client.get("/input/t1").text
     assert 'id="viewform"' in client.get("/admin").text
     assert 'class="waiting"' in client.get("/t1").text
+
+
+def test_view_id_only_admin_made_games_can_assign(app_module, client):
+    """合言葉（出題者の入口）で作った試合からは閲覧用IDを割り当てられない。管理者は割り当てられる。"""
+    make_view(client, "room304")
+    client.put("/admin/api/create-code", json={"code": "aql-2026"})
+    u = TestClient(app_module.app)
+    assert user_create(u, "aql-2026", gid="u1").status_code == 200  # 作成と同時に u1 にログイン済み
+    assert u.get("/input/u1/api/views").json()["can_assign"] is False
+    r = u.post("/input/u1/api/action", json={"type": "view", "view_id": "room304"})
+    assert r.status_code == 409 and "使えません" in r.json()["detail"]
+    assert client.get("/api/games/room304/state").json()["waiting"] is True
+    # 管理者が作った試合は割り当てられる
+    assert client.get("/input/t1/api/views").json()["can_assign"] is True
+    assert post(client, type="view", view_id="room304").status_code == 200
+    # 管理者は、出題者が作った試合にも向けられる・未割り当てにも戻せる
+    r = client.put("/admin/api/views/room304", json={"game_id": "U1"})
+    assert r.status_code == 200 and r.json()["views"][0]["game_id"] == "u1"
+    assert client.put("/admin/api/views/room304", json={"game_id": "nothing"}).status_code == 409
+    assert client.put("/admin/api/views/room999", json={"game_id": "t1"}).status_code == 409
+    assert client.put("/admin/api/views/room304", json={"game_id": None}).json()["views"][0]["game_id"] is None
+    assert u.put("/admin/api/views/room304", json={"game_id": "u1"}).status_code == 401
+
+
+def test_view_id_history(client):
+    make_view(client, "room304")
+    create(client, "t2", "pass-t2")
+    client.post("/input/t2/login", json={"password": "pass-t2"})
+    post(client, type="view", view_id="room304")
+    post(client, gid="t2", type="view", view_id="room304")
+    client.put("/admin/api/views/room304", json={"game_id": "t1"})
+    client.delete("/admin/api/games/t1")
+    h = client.get("/admin/api/views").json()["views"][0]["history"]  # 新しい順
+    assert [(x["prev"], x["game_id"], x["by"]) for x in h] == [
+        ("t1", None, "delete"), ("t2", "t1", "admin"), ("t1", "t2", "input"), (None, "t1", "input")]
+    assert all(x["at"] for x in h) and h[1]["ip"]
+    # 入力画面の一覧には履歴を出さない
+    assert "history" not in client.get("/input/t2/api/views").json()["views"][0]
+    # 閲覧用IDを消すと履歴も消える
+    client.delete("/admin/api/views/room304")
+    make_view(client, "room304")
+    assert client.get("/admin/api/views").json()["views"][0]["history"] == []
+
+
+def test_view_id_history_is_bounded(app_module, client):
+    make_view(client, "room304")
+    with app_module._lock:
+        for _ in range(app_module.ALIAS_LOG_KEEP + 20):
+            app_module.assign_alias("room304", "t1", "admin")
+    with app_module._conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM alias_log").fetchone()[0] == app_module.ALIAS_LOG_KEEP
+
+
+def test_action_waiting_for_lock_after_game_deleted(app_module, client):
+    """入力の操作がロック待ちの間に試合が削除されたら、何もせず 404（消えた試合に閲覧用IDを向け直さない）。"""
+    import threading
+    make_view(client, "room304")
+    res = {}
+    app_module._lock.acquire()
+    try:
+        t = threading.Thread(target=lambda: res.update(r=post(client, type="view", view_id="room304")))
+        t.start()
+        t.join(0.5)  # ログインの確認を通ってロック待ちになる
+        assert app_module.delete_game("t1")
+    finally:
+        app_module._lock.release()
+    t.join(5)
+    assert res["r"].status_code == 404
+    assert client.get("/admin/api/views").json()["views"][0]["game_id"] is None
+    with app_module._conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM states WHERE game_id = 't1'").fetchone()[0] == 0
+    # 同じIDで試合を作り直しても、閲覧用IDは確認なしにその試合を出さない
+    assert create(client, "t1", "pass-new").status_code == 200
+    assert client.get("/api/games/room304/state").json()["waiting"] is True
+
+
+def test_create_game_clears_stale_alias(app_module, client):
+    make_view(client, "room304")
+    with app_module._conn() as conn:  # 古い版の DB などで、無い試合を指したまま残った割り当て
+        conn.execute("UPDATE aliases SET game_id = 'ghost'")
+    assert client.get("/api/games/room304/state").json()["waiting"] is True
+    assert create(client, "ghost", "pass-ghost").status_code == 200
+    assert client.get("/api/games/room304/state").json()["waiting"] is True
+
+
+def test_input_view_select_has_no_default(client):
+    html = client.get("/input/t1").text
+    assert "選んでください" in html and 'id="view_deny"' in html and "confirm(" in html

@@ -51,10 +51,10 @@
     </div>
     <p class="msg" id="viewmsg" role="status"></p>
     <table class="games">
-      <thead><tr><th>閲覧用ID</th><th>閲覧用URL</th><th>表示中の試合</th><th>割り当て日時</th><th></th></tr></thead>
+      <thead><tr><th>閲覧用ID</th><th>閲覧用URL</th><th>表示中の試合</th><th>割り当て日時</th><th>割り当て直す</th><th></th></tr></thead>
       <tbody id="views"></tbody>
     </table>
-    <p class="note">同じ部屋で順に行う試合を、会場の表示端末で1つの URL のまま見せるためのものです。出題者が各試合の入力画面の「閲覧用URL」でこの ID を選んで「この試合を表示する」を押すと、その試合に切り替わります（後から押した試合が表示されます）。試合IDと同じ名前は使えません。削除すると、その URL は「見つかりません」になります（試合は消えません）。</p>
+    <p class="note">同じ部屋で順に行う試合を、会場の表示端末で1つの URL のまま見せるためのものです。出題者が各試合の入力画面の「閲覧用URL」でこの ID を選んで「この試合を表示する」を押すと、その試合に切り替わります（後から押した試合が表示されます）。入力画面から割り当てられるのは管理者画面で作った試合だけです（出題者の入口で作った試合は、ここの「割り当て直す」でだけ向けられます）。誤って切り替えられたときは「割り当て直す」で戻せます。「履歴」で、いつ・どの試合に・誰の操作で（入力画面／管理者／試合の削除）向けられたかと接続元の IP を確かめられます。試合IDと同じ名前は使えません。削除すると、その URL は「見つかりません」になります（試合は消えません）。</p>
   </form>
   <section class="card">
     <div class="listhead"><h2>試合の一覧</h2>
@@ -208,15 +208,32 @@
   // 閲覧用ID（部屋の共通URL）
   const viewMsg = document.getElementById("viewmsg");
   const sayView = (text, ok) => { viewMsg.textContent = text; viewMsg.classList.toggle("ok", !!ok); };
-  function renderViews(views) {
+  const BY = { input: "入力画面", admin: "管理者", delete: "試合の削除" };
+  let lastViews = [], viewsKey = "";
+  const viewsBox = document.getElementById("views");
+  function renderViews(views, force) {
+    lastViews = views;
+    // 5秒ごとの更新で、選んでいる途中の欄や開いた履歴を消さない（中身が変わらないとき・操作中は描き直さない）
+    const key = JSON.stringify([views, lastGames.map((g) => [g.id, g.title, g.created_by])]);
+    if (!force && (key === viewsKey || viewsBox.contains(document.activeElement))) return;
+    viewsKey = key;
+    const open = new Set([...viewsBox.querySelectorAll("details[data-hist][open]")].map((d) => d.dataset.hist));
     const root = location.origin + base.replace(/admin$/, "");
-    document.getElementById("views").innerHTML = views.length ? views.map((v) => {
+    const opts = (cur) => '<option value="">（未割り当てにする）</option>' + lastGames.map((g) =>
+      `<option value="${esc(g.id)}"${g.id === cur ? " selected" : ""}>${esc(g.id)}${g.title ? ` ${esc(g.title)}` : ""}${g.created_by === "input" ? "（出題者が作成）" : ""}</option>`).join("");
+    const hist = (v) => v.history && v.history.length
+      ? `<details data-hist="${esc(v.id)}"${open.has(v.id) ? " open" : ""}><summary>履歴</summary><ol class="vhist">` + v.history.map((h) =>
+          `<li>${fmt(h.at)} ${esc(h.prev || "—")} → <b>${esc(h.game_id || "未割り当て")}</b>（${esc(BY[h.by] || h.by)}${h.ip ? ` ${esc(h.ip)}` : ""}）</li>`).join("") + "</ol></details>"
+      : "";
+    viewsBox.innerHTML = views.length ? views.map((v) => {
       const url = root + encodeURIComponent(v.id);
       const shown = v.game_id ? `<span class="id">${esc(v.game_id)}</span> ${esc(v.title)}` : '<small class="ago">未割り当て</small>';
       return `<tr><td class="id">${esc(v.id)}</td><td><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></td>` +
-        `<td>${shown}</td><td class="num">${v.game_id && v.updated_at ? fmt(v.updated_at) : "—"}</td>` +
+        `<td>${shown}${hist(v)}</td><td class="num">${v.game_id && v.updated_at ? fmt(v.updated_at) : "—"}</td>` +
+        `<td class="vassign"><select data-assignsel="${esc(v.id)}" aria-label="${esc(v.id)} に割り当てる試合">${opts(v.game_id)}</select>` +
+        `<button class="btn2" type="button" data-assign="${esc(v.id)}">割り当て</button></td>` +
         `<td><button class="btn2 danger" type="button" data-delview="${esc(v.id)}">削除</button></td></tr>`;
-    }).join("") : '<tr><td class="empty" colspan="5">まだ閲覧用IDがありません</td></tr>';
+    }).join("") : '<tr><td class="empty" colspan="6">まだ閲覧用IDがありません</td></tr>';
   }
   const viewsApi = base + "/api/views";
   const refreshViews = () => call("GET", viewsApi).then((d) => renderViews(d.views)).catch(() => {});
@@ -227,18 +244,31 @@
     const id = document.getElementById("vid").value.trim().toLowerCase();
     try {
       const data = await call("POST", viewsApi, { id });
-      renderViews(data.views);
+      renderViews(data.views, true);
       sayView(`閲覧用ID「${data.id}」を作成しました`, true);
       document.getElementById("vid").value = "";
     } catch (err) { sayView(err.message); }
   };
-  document.getElementById("views").addEventListener("click", async (e) => {
+  viewsBox.addEventListener("click", async (e) => {
+    const a = e.target.closest("button[data-assign]");
+    if (a) {
+      const id = a.dataset.assign;
+      const gid = viewsBox.querySelector(`select[data-assignsel="${CSS.escape(id)}"]`).value || null;
+      const cur = lastViews.find((v) => v.id === id);
+      if (cur && (cur.game_id || null) === gid) { sayView(`${id} はすでに${gid ? `「${gid}」を表示しています` : "未割り当てです"}`); return; }
+      if (!confirm(gid ? `${id} を試合「${gid}」の表示に切り替えますか？` : `${id} を未割り当て（準備中）にしますか？`)) return;
+      try {
+        renderViews((await call("PUT", `${viewsApi}/${encodeURIComponent(id)}`, { game_id: gid })).views, true);
+        sayView(gid ? `${id} を「${gid}」に割り当てました` : `${id} を未割り当てにしました`, true);
+      } catch (err) { sayView(err.message); }
+      return;
+    }
     const b = e.target.closest("button[data-delview]");
     if (!b) return;
     const id = b.dataset.delview;
     if (!confirm(`閲覧用ID「${id}」を削除しますか？（試合は消えません）`)) return;
     try {
-      renderViews((await call("DELETE", `${viewsApi}/${encodeURIComponent(id)}`)).views);
+      renderViews((await call("DELETE", `${viewsApi}/${encodeURIComponent(id)}`)).views, true);
       sayView(`閲覧用ID「${id}」を削除しました`, true);
     } catch (err) { sayView(err.message); }
   });

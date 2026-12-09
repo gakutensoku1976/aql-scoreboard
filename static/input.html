@@ -74,6 +74,7 @@
     <div class="vrow"><select id="view_sel" aria-label="閲覧用ID"></select>
       <button type="button" id="view_assign">この試合を表示する</button></div>
     <div class="vurl" id="view_url"></div>
+    <p class="vdeny" id="view_deny" hidden>この試合は閲覧用URLを使えません（運営が作った試合だけが使えます。出題者の入口で作った試合では使えません）。</p>
     <span class="note">運営が作った閲覧用ID（例：room304）を選んで「この試合を表示する」を押すと、その閲覧用URL（例：…/score/room304）にこの試合の得点が表示されます。同じ部屋で次の試合を始めるときは、次の試合の入力画面で同じ閲覧用IDを選んで押してください（後から押した試合に切り替わります）。会場の表示端末は閲覧用URLを開いたままでかまいません。この試合だけの閲覧URLも、今までどおり使えます。</span>
   </div>
   </details>
@@ -439,34 +440,44 @@
   // 閲覧用ID（部屋の共通URL）。一覧は試合の状態とは別に取る（他の試合が割り当て直すこともあるので、開いたとき・押した後・定期的に）
   const viewSel = gEl("view_sel"), viewBtn = gEl("view_assign");
   const viewUrl = (vid) => location.origin + base.replace(/\/input\/[^/]+$/, "/") + encodeURIComponent(vid);
-  let views = [];
+  let views = [], canAssign = true;
   function fillViews() {
     const mine = views.filter((v) => v.game_id === gameId).map((v) => v.id);
-    gEl("fs-view").textContent = mine.length ? `${mine.join("・")} で表示中` : (views.length ? "未設定" : "閲覧用IDなし");
+    gEl("fs-view").textContent = mine.length ? `${mine.join("・")} で表示中` : (!canAssign ? "使えません" : views.length ? "未設定" : "閲覧用IDなし");
     const keep = viewSel.value;
+    // 先頭は「選んでください」。押し間違いで一覧の先頭の部屋（ほかの試合の画面）を奪わないよう、既定では何も選ばない
     viewSel.innerHTML = views.length
-      ? views.map((v) => `<option value="${Board.esc(v.id)}">${Board.esc(v.id)}（${v.game_id === gameId ? "この試合を表示中" : v.game_id ? `いま ${Board.esc(v.game_id)} を表示中` : "未割り当て"}）</option>`).join("")
+      ? `<option value="">選んでください</option>` + views.map((v) => `<option value="${Board.esc(v.id)}">${Board.esc(v.id)}（${v.game_id === gameId ? "この試合を表示中" : v.game_id ? `いま ${Board.esc(v.game_id)} を表示中` : "未割り当て"}）</option>`).join("")
       : `<option value="">（閲覧用IDがありません。運営が作成すると選べます）</option>`;
-    // 選び直しを保つ。未選択なら、この試合を表示中のもの → 先頭
-    viewSel.value = views.some((v) => v.id === keep) ? keep : (mine[0] || (views[0] && views[0].id) || "");
-    viewSel.disabled = viewBtn.disabled = !views.length;
+    // 選び直しを保つ。未選択なら、この試合を表示中のもの → 未選択
+    viewSel.value = views.some((v) => v.id === keep) ? keep : (mine[0] || "");
+    viewSel.disabled = !views.length || !canAssign;
+    gEl("view_deny").hidden = canAssign;
     showViewUrl();
   }
   function showViewUrl() {
     const v = views.find((x) => x.id === viewSel.value);
+    viewBtn.disabled = !v || !canAssign;
     gEl("view_url").innerHTML = v ? `閲覧用URL：<a href="${Board.esc(viewUrl(v.id))}" target="_blank" rel="noopener">${Board.esc(viewUrl(v.id))}</a>` : "";
   }
   async function loadViews() {
     try {
       const r = await fetch(base + "/api/views", { cache: "no-store" });
       if (r.status === 401 || r.status === 404) { relogin(r.status); return; }
-      if (r.ok) { views = (await r.json()).views; fillViews(); }
+      if (r.ok) { const d = await r.json(); views = d.views; canAssign = d.can_assign !== false; fillViews(); }
     } catch {}
   }
   viewSel.onchange = showViewUrl;
   viewBtn.onclick = async () => {
-    if (!viewSel.value) return;
-    if (await send({ type: "view", view_id: viewSel.value })) loadViews();
+    // 押す直前に最新の割り当てを取り直し、ほかの試合を表示中なら確かめる（会場の画面がその試合から切り替わるため）
+    const vid = viewSel.value;
+    if (!vid) { warn("閲覧用IDを選んでください"); return; }
+    await loadViews();
+    const v = views.find((x) => x.id === vid);
+    if (!v) { warn(`閲覧用ID「${vid}」はなくなりました`); return; }
+    if (v.game_id === gameId) { warn(`${vid} はすでにこの試合を表示しています`); return; }
+    if (v.game_id && !confirm(`${vid} はいま試合「${v.game_id}」を表示しています。\nこの試合（${gameId}）の表示に切り替えますか？\n（${vid} を映している会場の画面が切り替わります）`)) return;
+    if (await send({ type: "view", view_id: vid })) loadViews();
   };
   gEl("fold-view").addEventListener("toggle", () => { if (gEl("fold-view").open) loadViews(); });
   loadViews();
