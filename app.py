@@ -12,6 +12,7 @@ URL（本番では先頭に /score が付く）
   ADMIN_PASSWORD 管理者パスワード（未設定なら管理者画面は使えない）
   SECRET_KEY     ログイン状態の署名鍵（未設定なら初回に作って DB に保存）
   COOKIE_SECURE  ログインの Cookie に Secure を付けるか（既定 "1"。手元で http://localhost を使うときは "0"）
+  COOKIE_PATH    ログインの Cookie を送る範囲（既定 "/"。/score の下で動く本番では "/score"。同居の別アプリに送らない）
   TRUSTED_PROXIES 前に立つプロキシの段数（既定 0）。本番は CloudFront と nginx の 2。接続元の IP を
                  X-Forwarded-For の後ろからこの段数だけ戻って取る（前の方は利用者が偽れるので使わない）
   DB_PATH        SQLite ファイル（既定 "data/scoreboard.db"）
@@ -19,6 +20,7 @@ URL（本番では先頭に /score が付く）
   VIEW_CACHE_TTL 閲覧用 API の応答を使い回す秒数（既定 1.0。0 で使い回さない）。書き込みがあればすぐ捨てる
 """
 
+import contextlib
 import hashlib
 import hmac
 import ipaddress
@@ -33,17 +35,20 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import game
 
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") != "0"
+COOKIE_PATH = os.environ.get("COOKIE_PATH", "/") or "/"
 TRUSTED_PROXIES = int(os.environ.get("TRUSTED_PROXIES", "0"))
 DB_PATH = os.environ.get("DB_PATH", "data/scoreboard.db")
 MAX_QUESTIONS = int(os.environ.get("MAX_QUESTIONS", "40"))
@@ -63,13 +68,24 @@ def now_jst():
 # games: 試合ID・入力用パスワードのハッシュ。states: 試合ごとの状態の履歴（undo は最新行の削除）。
 # settings: 試合ごとの閲覧画面の表示設定（履歴とは別に持ち、取り消し・リセットの対象にしない）。meta: 署名鍵
 _ready = False
+_init_lock = threading.Lock()
 
 
 def _conn():
+    if not _ready:
+        with _init_lock:  # 最初の同時アクセスで、表の作成と移行が二重に走らないように
+            if not _ready:
+                _init_db()
+    return sqlite3.connect(DB_PATH)
+
+
+def _init_db():
+    """表を作り、古い形の DB を移行する（起動後の最初の接続で1回だけ。_init_lock の中で呼ぶ）。"""
     global _ready
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
-    if not _ready:
+    with contextlib.closing(sqlite3.connect(DB_PATH)) as conn:
+        # 読み出しと書き込みが互いを待たせないようにする（設定は DB ファイルに残る）
+        conn.execute("PRAGMA journal_mode=WAL")
         with conn:
             cols = [r[1] for r in conn.execute("PRAGMA table_info(states)")]
             if cols and "game_id" not in cols:
@@ -104,8 +120,11 @@ def _conn():
                     ats = [e["at"] for e in json.loads(row[0]).get("log", []) if e.get("at")] if row else []
                     if ats:
                         conn.execute("UPDATE games SET last_input_at = ? WHERE id = ?", (max(ats), gid))
+            # 状態の行が無い試合（古い版の DB などで残ったもの）には、最初の状態を入れておく（load は読むだけなので）
+            for (gid,) in conn.execute("SELECT id FROM games WHERE id NOT IN (SELECT game_id FROM states)").fetchall():
+                conn.execute("INSERT INTO states (game_id, body) VALUES (?, ?)",
+                             (gid, json.dumps(game.new_state(max_questions=MAX_QUESTIONS), ensure_ascii=False)))
         _ready = True
-    return conn
 
 
 DEFAULT_DISPLAY = {"show_question": False, "show_log": False}  # 既定はどちらも表示しない
@@ -131,19 +150,27 @@ def save_display(gid, display):
 
 
 def load(gid):
-    """その試合の現在の状態と版番号。状態は states テーブルの最新行。"""
+    """その試合の現在の状態と版番号。状態は states テーブルの最新行（試合の作成時に必ず1行入る）。読むだけで書き込まない。"""
     with _conn() as conn:
         row = conn.execute("SELECT id, body FROM states WHERE game_id = ? ORDER BY id DESC LIMIT 1", (gid,)).fetchone()
-        if row is None:
-            body = json.dumps(game.new_state(max_questions=MAX_QUESTIONS), ensure_ascii=False)
-            cur = conn.execute("INSERT INTO states (game_id, body) VALUES (?, ?)", (gid, body))
-            return json.loads(body), cur.lastrowid
-        return json.loads(row[1]), row[0]
+    if row is None:  # 読む直前に試合が削除された
+        raise HTTPException(status_code=404, detail="試合が見つかりません")
+    return json.loads(row[1]), row[0]
+
+
+HISTORY_KEEP = 300  # 試合ごとに残す履歴の行数（＝取り消せる回数の上限）。操作の繰り返しでディスクを埋めさせない
 
 
 def push(gid, state):
+    """状態を1行足す。今の状態と同じなら何もしない。古い行は HISTORY_KEEP を越えた分だけ消す。"""
+    body = json.dumps(state, ensure_ascii=False)
     with _conn() as conn:
-        conn.execute("INSERT INTO states (game_id, body) VALUES (?, ?)", (gid, json.dumps(state, ensure_ascii=False)))
+        row = conn.execute("SELECT body FROM states WHERE game_id = ? ORDER BY id DESC LIMIT 1", (gid,)).fetchone()
+        if row and row[0] == body:
+            return
+        conn.execute("INSERT INTO states (game_id, body) VALUES (?, ?)", (gid, body))
+        conn.execute("DELETE FROM states WHERE game_id = ? AND id <= (SELECT id FROM states WHERE game_id = ?"
+                     " ORDER BY id DESC LIMIT 1 OFFSET ?)", (gid, gid, HISTORY_KEEP))
 
 
 def pop(gid):
@@ -280,7 +307,10 @@ def list_games():
         rows = conn.execute("SELECT id, created_at, created_by, last_input_at FROM games ORDER BY created_at, id").fetchall()
     out = []
     for gid, created, created_by, last_input in rows:
-        v = game.view(load(gid)[0])
+        try:
+            v = game.view(load(gid)[0])
+        except HTTPException:  # 一覧を作っている間に削除された試合
+            continue
         res = v["result"]
         out.append({
             "id": gid, "created_at": created, "created_by": created_by, "last_input_at": last_input, "title": v["title"],
@@ -331,16 +361,19 @@ def list_aliases(history=0, titles=True):
     for aid, gid, created, updated in rows:
         v = {"id": aid, "game_id": gid, "created_at": created, "updated_at": updated}
         if titles:
-            v["title"] = load(gid)[0].get("title", "") if gid else ""
+            try:
+                v["title"] = load(gid)[0].get("title", "") if gid else ""
+            except HTTPException:  # 一覧を作っている間に削除された試合
+                v["title"] = ""
         if history:
             v["history"] = [{"prev": p, "game_id": g, "by": b, "ip": ip, "at": at} for p, g, b, ip, at in logs[aid]]
         out.append(v)
     return out
 
 
-def can_assign(gid):
-    """入力画面から閲覧用IDを割り当てられる試合か。管理者が作った試合だけ（合言葉で作った試合からは
-    部屋の共通URL（会場の画面）を奪えないようにする）。"""
+def made_by_admin(gid):
+    """管理者が作った試合か。合言葉で作った試合からは、部屋の共通URL（会場の画面）を奪うことも、
+    参加者名の候補（個人の名前）を読むこともできないようにする。"""
     with _conn() as conn:
         row = conn.execute("SELECT created_by FROM games WHERE id = ?", (gid,)).fetchone()
     return row is not None and row[0] == "admin"
@@ -504,12 +537,10 @@ def secret_key():
         else:
             with _conn() as conn:
                 row = conn.execute("SELECT value FROM meta WHERE key = 'secret'").fetchone()
-                if row is None:
-                    value = secrets.token_hex(32)
-                    conn.execute("INSERT INTO meta (key, value) VALUES ('secret', ?)", (value,))
-                else:
-                    value = row[0]
-            _secret = value.encode()
+                if row is None:  # 同時に来ても、先に入った1つを全員が使う
+                    conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('secret', ?)", (secrets.token_hex(32),))
+                    row = conn.execute("SELECT value FROM meta WHERE key = 'secret'").fetchone()
+            _secret = row[0].encode()
     return _secret
 
 
@@ -633,8 +664,20 @@ def _succeeded(key, request):
 
 
 def _set_cookie(response, name, token):
-    response.set_cookie(name, token, max_age=SESSION_SECONDS, httponly=True, samesite="lax", path="/",
+    response.set_cookie(name, token, max_age=SESSION_SECONDS, httponly=True, samesite="lax", path=COOKIE_PATH,
                         secure=COOKIE_SECURE)
+    _clear_root_cookie(response, name)
+
+
+def _delete_cookie(response, name):
+    response.delete_cookie(name, path=COOKIE_PATH, secure=COOKIE_SECURE, httponly=True, samesite="lax")
+    _clear_root_cookie(response, name)
+
+
+def _clear_root_cookie(response, name):
+    """COOKIE_PATH を絞る前の版が Path=/ で出した Cookie を消す（残っていると、ログアウトしてもログインが続く）。"""
+    if COOKIE_PATH != "/":
+        response.delete_cookie(name, path="/", secure=COOKIE_SECURE, httponly=True, samesite="lax")
 
 
 def is_admin(request):
@@ -765,11 +808,25 @@ async def no_cache(request, call_next):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    """形や大きさが合わない入力。画面は detail をそのまま出すので文にし、送られた値は返さない。"""
+    return JSONResponse({"detail": "入力の形が正しくないか、長すぎます"}, status_code=422)
+
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+# 受け取る値の大きさの上限。項目ごとの細かい上限（切り詰め・エラーの文言）は game.py などで別に確かめるので、
+# ここでは、それより十分に大きく、際限のない入力だけを断る値にする
+Text = Annotated[str, Field(max_length=1000)]
+Url = Annotated[str, Field(max_length=8000)]
+FEW = 20  # 一覧の件数の上限
 
 
 class Login(BaseModel):
-    password: str = ""
+    password: Text = ""
 
 
 @app.get("/")
@@ -804,14 +861,14 @@ def admin_login(body: Login, request: Request):
 @app.post("/admin/logout")
 def admin_logout():
     r = JSONResponse({"ok": True})
-    r.delete_cookie(ADMIN_COOKIE, path="/")
+    _delete_cookie(r, ADMIN_COOKIE)
     return r
 
 
 class NewGame(BaseModel):
-    id: str = ""
-    password: str = ""
-    title: str = ""
+    id: Text = ""
+    password: Text = ""
+    title: Text = ""
 
 
 @app.get("/admin/api/games", dependencies=[Depends(require_admin)])
@@ -838,7 +895,7 @@ def admin_delete(game_id: str):
 
 
 class NewView(BaseModel):
-    id: str = ""
+    id: Text = ""
 
 
 ADMIN_VIEW_HISTORY = 10  # 管理者画面に出す割り当て履歴の件数
@@ -850,7 +907,7 @@ def admin_views():
 
 
 class ViewAssign(BaseModel):
-    game_id: str | None = None
+    game_id: Text | None = None
 
 
 @app.put("/admin/api/views/{view_id}", dependencies=[Depends(require_admin)])
@@ -883,7 +940,7 @@ def admin_delete_view(view_id: str):
 
 
 class MembersUpload(BaseModel):
-    csv: str = ""
+    csv: str = Field("", max_length=1024 * 1024)  # 細かい上限は MEMBERS_CSV_MAX
 
 
 @app.get("/admin/api/members", dependencies=[Depends(require_admin)])
@@ -913,7 +970,7 @@ def admin_upload_members(body: MembersUpload):
 
 
 class CreateCode(BaseModel):
-    code: str = ""
+    code: Text = ""
 
 
 @app.get("/admin/api/create-code", dependencies=[Depends(require_admin)])
@@ -943,7 +1000,7 @@ def input_entry_page():
 
 
 class UserNewGame(NewGame):
-    code: str = ""
+    code: Text = ""
 
 
 @app.post("/input")
@@ -990,31 +1047,31 @@ def input_login(game_id: str, body: Login, request: Request):
 @app.post("/input/{game_id}/logout")
 def input_logout(game_id: str):
     r = JSONResponse({"ok": True})
-    r.delete_cookie(input_cookie(norm_id(game_id)), path="/")
+    _delete_cookie(r, input_cookie(norm_id(game_id)))
     return r
 
 
 class Action(BaseModel):
-    type: str
+    type: Text
     team: int | None = None
     seat: int | None = None
-    names: list[str] | None = None
-    emblems: list[str] | None = None
-    title: str | None = None
+    names: list[Text] | None = Field(None, max_length=FEW)
+    emblems: list[Url] | None = Field(None, max_length=FEW)
+    title: Text | None = None
     custom_target: bool | None = None
-    targets: list[int] | None = None
+    targets: list[int] | None = Field(None, max_length=FEW)
     no_question_limit: bool | None = None
-    players: list[list[str]] | None = None
-    vacant: list[bool] | None = None
+    players: list[Annotated[list[Text], Field(max_length=FEW)]] | None = Field(None, max_length=FEW)
+    vacant: list[bool] | None = Field(None, max_length=FEW)
     show_question: bool | None = None
     show_log: bool | None = None
     # 次の部屋の案内（type="guide"）
     guide_show: bool | None = None
-    guide_match: str | None = None
-    guide_rooms: list[str] | None = None
-    guide_opponents: list[str] | None = None
+    guide_match: Text | None = None
+    guide_rooms: list[Text] | None = Field(None, max_length=FEW)
+    guide_opponents: list[Text] | None = Field(None, max_length=FEW)
     # 閲覧用IDをこの試合に割り当てる（type="view"）
-    view_id: str | None = None
+    view_id: Text | None = None
 
 
 @app.get("/input/{game_id}/api/state")
@@ -1025,13 +1082,15 @@ def get_full_state(gid: str = Depends(require_input)):
 @app.get("/input/{game_id}/api/views")
 def get_views(gid: str = Depends(require_input)):
     """閲覧用IDの一覧と、それぞれがいま表示している試合（割り当ての選択肢）。"""
-    return {"can_assign": can_assign(gid),
+    return {"can_assign": made_by_admin(gid),
             "views": [{"id": v["id"], "game_id": v["game_id"], "updated_at": v["updated_at"]} for v in list_aliases(titles=False)]}
 
 
 @app.get("/input/{game_id}/api/members")
 def get_members(gid: str = Depends(require_input)):
-    """参加者名の候補（左右のチーム名と完全一致するマスタの名前）。"""
+    """参加者名の候補（左右のチーム名と完全一致するマスタの名前）。管理者が作った試合だけに出す。"""
+    if not made_by_admin(gid):
+        return {"teams": [[], []]}
     state, _ = load(gid)
     return {"teams": [member_names(t["name"]) for t in state["teams"]]}
 
@@ -1078,7 +1137,8 @@ def act(a: Action, request: Request, gid: str = Depends(require_input)):
             elif a.type == "roster":
                 new = game.set_roster(state, a.team, a.players, a.vacant)
                 push(gid, new)
-                add_members(new["teams"][a.team]["name"], [n for seat in game.roster(new["teams"][a.team]) for n in seat])
+                if made_by_admin(gid):
+                    add_members(new["teams"][a.team]["name"], [n for seat in game.roster(new["teams"][a.team]) for n in seat])
             elif a.type == "display":
                 display, _ = load_display(gid)
                 for key in DEFAULT_DISPLAY:
@@ -1098,8 +1158,10 @@ def act(a: Action, request: Request, gid: str = Depends(require_input)):
                 reset(gid, state)
             else:
                 raise game.RuleError("不明な操作です")
-        except (game.RuleError, TypeError) as e:
+        except game.RuleError as e:
             raise HTTPException(status_code=409, detail=str(e))
+        except TypeError:  # 必要な項目が無い（team や seat が null など）
+            raise HTTPException(status_code=409, detail="操作の指定が不正です")
         return snapshot(gid, full=True)
 
 

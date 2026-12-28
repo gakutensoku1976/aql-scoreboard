@@ -15,8 +15,8 @@ aql-scoreboard（AQL の2チーム戦の正誤入力・得点表示）の作り�
 | 層 | 使っているもの | 補足 |
 |---|---|---|
 | 言語 | Python 3.12（3.11 以上） | |
-| Web フレームワーク | FastAPI 0.142 / Starlette 1.7 / Pydantic 2.13 | `docs`・`openapi` は無効 |
-| アプリサーバー | uvicorn 0.54（`[standard]`） | 書き込みを1プロセスに集めるため worker は1つ |
+| Web フレームワーク | FastAPI 0.169 / Starlette 1.11 / Pydantic 2.14 | `docs`・`openapi` は無効 |
+| アプリサーバー | uvicorn 0.58（`[standard]`） | 書き込みを1プロセスに集めるため worker は1つ |
 | データベース | SQLite（標準ライブラリの `sqlite3`） | ファイル1つ。ORM は使わない |
 | 認証 | 標準ライブラリの `hashlib.scrypt`・`hmac`・`secrets` | 外部の認証基盤は使わない |
 | 画面 | HTML・CSS・JavaScript（フレームワーク・ビルドなし） | 閲覧1秒・入力1.5秒ごとのポーリング |
@@ -24,7 +24,7 @@ aql-scoreboard（AQL の2チーム戦の正誤入力・得点表示）の作り�
 | フォント | Google Fonts の BIZ UDPGothic・Saira Extra Condensed・Noto Sans JP | BIZ UDPGothic・Saira は SportsManiax、Noto Sans JP はライト・ダークの表示モードで使う |
 | テスト | pytest ＋ FastAPI の TestClient（httpx） | `uv run pytest` |
 | パッケージ管理 | uv（`pyproject.toml`・`uv.lock`） | |
-| 実行環境 | Docker（`python:3.12-slim`） | `uv.lock` から書き出した `requirements.txt` で、間接の依存も含めて版とハッシュを固定してインストール |
+| 実行環境 | Docker（`python:3.12-slim`、digest で固定。一般ユーザー UID 10001 で動かす） | `uv.lock` から書き出した `requirements.txt` で、間接の依存も含めて版とハッシュを固定してインストール |
 | 前段（本番） | CloudFront → nginx（コンテナ） | aql-sokuhou と同じ EC2 に同居 |
 
 ## 3. ディレクトリ構成
@@ -94,7 +94,7 @@ flowchart LR
 
 | 部分 | 主な関数 | 役割 |
 |---|---|---|
-| DB の準備 | `_conn` | 表を作る。古い形の DB を移行する（1試合版の表を `legacy_*` へ、列 `created_by`・`last_input_at` の追加） |
+| DB の準備 | `_conn`・`_init_db` | 最初の接続で1回だけ、WAL にして表を作る。古い形の DB を移行する（1試合版の表を `legacy_*` へ、列 `created_by`・`last_input_at` の追加） |
 | 試合の状態 | `load`・`push`・`pop`・`reset`・`snapshot` | 状態の読み書き。取り消しは最新行の削除。`snapshot` は画面向けの JSON を作り、閲覧用では表示 OFF の項目を外す |
 | 表示設定 | `load_display`・`save_display` | 閲覧画面に問題数・判定の記録を出すか（試合ごと。取り消し・リセットの対象外） |
 | 試合の管理 | `create_game`・`delete_game`・`list_games` | 作成（ID の検証・上限）・削除・一覧（最終得点入力などを含む） |
@@ -151,7 +151,7 @@ flowchart LR
 | GET | `/input/<ID>/api/state` | 入力 | 入力用の状態（すべての項目） |
 | POST | `/input/<ID>/api/action` | 入力 | 操作（下の表）。応答は操作後の入力用の状態 |
 | GET | `/input/<ID>/api/export` | 入力 | 試合記録（JSON ファイル） |
-| GET | `/input/<ID>/api/members` | 入力 | 参加者名の候補（`{"teams": [[左], [右]]}`。今のチーム名と完全一致するマスタの名前） |
+| GET | `/input/<ID>/api/members` | 入力 | 参加者名の候補（`{"teams": [[左], [右]]}`。今のチーム名と完全一致するマスタの名前。合言葉で作った試合ではいつも空） |
 | GET | `/input/<ID>/api/views` | 入力 | 閲覧用IDの一覧と、それぞれがいま表示している試合。`can_assign`（この試合から割り当てられるか＝管理者が作った試合か） |
 | POST | `/admin/login`・`/logout` | 管理者パスワード | ログイン・ログアウト |
 | GET・POST | `/admin/api/games` | 管理者 | 一覧・作成 |
@@ -236,11 +236,11 @@ erDiagram
 - `states` は**操作のたびに状態をまるごと1行足す**（差分ではなく丸ごと）。今の状態はその試合の最新行。
   - 取り消し（`undo`）は最新行の削除で、最初の1行は残す。
   - リセットは、その試合の行をすべて消して最初の状態を1行入れる。
-  - 1試合（40問程度）で数十行、1行は数KB なので、量は問題にならない。
+  - 1試合（40問程度）で数十行、1行は数KB。操作の繰り返しで増え続けないよう、試合ごとに新しい300行（`HISTORY_KEEP`）だけ残し、今と同じ状態は足さない。問題数は999問（`QUESTION_HARD_MAX`）で止める。
 - `settings` は `states` と別に持つので、取り消し・リセットの影響を受けない。
 - `aliases` は管理者が作成・削除し、入力画面の `view` 操作（管理者が作った試合だけ）か管理者画面で `game_id` を書き換える（後勝ち）。試合を削除すると、その試合を指す行は `game_id` を NULL に戻す（閲覧用IDは残る）。試合を作るときも、同じIDを指したまま残った行があれば NULL に戻す。
 - `alias_log` は割り当てのたびに1行足し、閲覧用IDごとに新しい100件だけ残す。閲覧用IDを削除すると、その履歴も消す。
-- `members` は参加者名の候補（マスタ）。管理者画面の CSV（チーム名,参加者名）で全件を置き換える。入力画面で `roster` を保存すると、そのチームの名前を加える（既にあれば何もしない。全体で5000件まで）。
+- `members` は参加者名の候補（マスタ）。管理者画面の CSV（チーム名,参加者名）で全件を置き換える。入力画面で `roster` を保存すると、そのチームの名前を加える（既にあれば何もしない。全体で5000件まで）。個人の名前なので、候補を出すのも加えるのも、管理者が作った試合（`created_by` が `admin`）だけ。
 - 入力の操作（`/input/<ID>/api/action`）は、ロックを取った後で試合がまだあるかを確かめ直す（ロック待ちの間に削除された試合に書き込まない）。
 - `last_input_at` は `games` に持つので、リセット・取り消しでは戻らない（削除の判断に使う）。
 - `legacy_states`・`legacy_settings` は1試合版の DB を移行したときの名残で、アプリは読まない。
@@ -330,7 +330,7 @@ erDiagram
 | `aqlsb_admin` | 同上 | 24時間 |
 
 - 署名には、その試合のパスワードのハッシュ（管理者は管理者パスワードのハッシュ）を含める。そのため、試合を作り直したり管理者パスワードを変えたりすると、古いログインは通らなくなる。
-- 属性は HttpOnly・Secure・SameSite=Lax、Path は `/`（`/score` の下で動いても通るように）。
+- 属性は HttpOnly・Secure・SameSite=Lax、Path は環境変数 `COOKIE_PATH`（既定 `/`、本番は `/score`）。
 
 ### 7.6 端末に保存する値（localStorage）
 
@@ -395,6 +395,7 @@ sequenceDiagram
 | `ADMIN_PASSWORD` | なし | 管理者パスワード（未設定なら管理者画面は使えない） |
 | `SECRET_KEY` | なし | 署名鍵（未設定なら DB の `meta` に作る） |
 | `COOKIE_SECURE` | `1` | Cookie に Secure を付ける（手元の http では `0`） |
+| `COOKIE_PATH` | `/` | ログインの Cookie を送る範囲（本番は `/score`） |
 | `TRUSTED_PROXIES` | `0` | 前に立つプロキシの段数（本番は CloudFront と nginx の `2`） |
 | `DB_PATH` | `data/scoreboard.db` | SQLite のファイル |
 | `MAX_QUESTIONS` | `40` | 規定問題数 |

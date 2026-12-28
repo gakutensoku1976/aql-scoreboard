@@ -704,7 +704,8 @@ def test_long_password_is_not_hashed_and_scrypt_is_bounded(app_module, client, m
     calls = []
     real = app_module.hashlib.scrypt
     monkeypatch.setattr(app_module.hashlib, "scrypt", lambda *a, **k: calls.append(1) or real(*a, **k))
-    assert client.post("/input/t1/login", json={"password": "x" * 100000}).status_code == 401
+    assert client.post("/input/t1/login", json={"password": "x" * 1000}).status_code == 401
+    assert client.post("/input/t1/login", json={"password": "x" * 100000}).status_code == 422
     assert calls == []  # 登録できない長さは照合しない
     # 照合の枠がすべて使われていて空かなければ「混雑中」
     monkeypatch.setattr(app_module, "SCRYPT_WAIT", 0.01)
@@ -1108,3 +1109,94 @@ def test_members_auth(app_module):
     create(c, "t2", "pass-t2")
     c2 = TestClient(app_module.app)
     assert c2.get("/input/t2/api/members").status_code == 401
+
+
+# ===== 1.0.0 のセキュリティ修正 =====
+def code_game(client, app_module, gid="u1"):
+    """作成用の合言葉で試合を作り、その試合だけにログインした（管理者ではない）クライアントを返す。"""
+    assert client.put("/admin/api/create-code", json={"code": "code-1234"}).status_code == 200
+    c = TestClient(app_module.app, raise_server_exceptions=False)
+    assert c.post("/input", json={"id": gid, "password": "pass-u1", "code": "code-1234"}).status_code == 200
+    return c
+
+
+def test_members_hidden_from_games_made_with_code(client, app_module):
+    client.post("/admin/api/members", json={"csv": "チーム甲,鈴木\n"})
+    c = code_game(client, app_module)
+    assert post(c, "u1", type="rename", names=["チーム甲", "チーム乙"]).status_code == 200
+    assert c.get("/input/u1/api/members").json() == {"teams": [[], []]}
+    # 名前は手で入れて保存できるが、候補（マスタ）には加えない
+    assert post(c, "u1", type="roster", team=0, players=[["新人", ""]] + [["", ""]] * 4).status_code == 200
+    assert client.get("/admin/api/members").json()["total"] == 1
+
+
+def test_malformed_emblem_url_is_409(client, app_module):
+    c = TestClient(app_module.app, raise_server_exceptions=False, cookies=client.cookies)
+    for url in ("https://[", "https://[::1", "https://[x]/a.png"):
+        r = post(c, type="emblems", emblems=[url, ""])
+        assert r.status_code == 409 and "https://" in r.json()["detail"], url
+
+
+def test_history_is_capped_and_noop_is_not_saved(client, app_module, monkeypatch):
+    def rows(gid):
+        with app_module._conn() as conn:
+            return conn.execute("SELECT COUNT(*) FROM states WHERE game_id = ?", (gid,)).fetchone()[0]
+    create(client, "t2", "pass-t2")
+    v = post(client, type="rename", names=["甲", "乙"]).json()["version"]
+    n = rows(GAME)
+    assert post(client, type="rename", names=["甲", "乙"]).json()["version"] == v
+    assert rows(GAME) == n
+    monkeypatch.setattr(app_module, "HISTORY_KEEP", 5)
+    for i in range(12):
+        assert post(client, type="rename", names=[f"甲{i}", "乙"]).status_code == 200
+    assert rows(GAME) == 5 and rows("t2") == 1  # ほかの試合の履歴は消さない
+    assert client.get("/api/games/t1/state").json()["teams"][0]["name"] == "甲11"
+    for i in (10, 9, 8, 7):
+        assert post(client, type="undo").json()["teams"][0]["name"] == f"甲{i}"
+    assert post(client, type="undo").status_code == 409
+
+
+def test_oversized_input_is_422_with_message(client):
+    for body in ({"names": ["a"] * 100}, {"title": "a" * 100000}, {"players": [["a"] * 100] * 5, "team": 0},
+                 {"emblems": ["https://x.example/" + "a" * 100000, ""]}, {"targets": [2] * 100}):
+        r = post(client, type="rename", **body)
+        assert r.status_code == 422 and isinstance(r.json()["detail"], str), body.keys()
+        assert "a" * 100 not in r.text  # 入力をそのまま返さない
+    # 上限までは、これまでどおり切り詰めるか、理由を返す
+    assert len(post(client, type="rename", names=["a" * 100, "b"]).json()["teams"][0]["name"]) == 30
+    assert post(client, type="emblems", emblems=["https://x.example/" + "a" * 2100, ""]).status_code == 409
+
+
+def test_cookie_path_and_old_root_cookie_removed(tmp_path, monkeypatch):
+    monkeypatch.setenv("COOKIE_PATH", "/score")
+    m = load_app(tmp_path, monkeypatch)
+    c = TestClient(m.app)
+    for r in (c.post("/admin/login", json={"password": ADMIN}), c.post("/admin/logout")):
+        cookies = [h.lower() for h in r.headers.get_list("set-cookie")]
+        assert len(cookies) == 2
+        assert any("path=/score" in h for h in cookies)
+        assert any(h.split("path=")[1].split(";")[0] == "/" and "max-age=0" in h for h in cookies)
+
+
+def test_cookie_path_default_sets_only_one_cookie(client):
+    r = client.post("/admin/login", json={"password": ADMIN})
+    assert len(r.headers.get_list("set-cookie")) == 1 and "path=/;" in r.headers["set-cookie"].lower() + ";"
+
+
+def test_wal_and_read_does_not_write(client, app_module):
+    with app_module._conn() as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        conn.execute("DELETE FROM states WHERE game_id = 't1'")
+    app_module.view_cache_bump()
+    assert client.get("/api/games/t1/state").status_code == 404
+    assert client.get("/admin/api/games").json()["games"] == []
+    with app_module._conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM states").fetchone()[0] == 0
+
+
+def test_first_access_is_initialized_once(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    m = load_app(tmp_path, monkeypatch)
+    with ThreadPoolExecutor(8) as ex:
+        keys = set(ex.map(lambda _: m.secret_key(), range(16)))
+    assert len(keys) == 1

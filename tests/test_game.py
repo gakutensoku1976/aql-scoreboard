@@ -357,3 +357,14 @@ def test_view_handles_state_without_emblem():
         del t["emblem"]
     assert [t["emblem"] for t in game.view(st)["teams"]] == ["", ""]
     assert game.emblems_of(st) == ["", ""]
+
+
+def test_question_hard_limit():
+    import pytest
+    import game
+    st = game.set_question_limit(game.new_state(), True)
+    st["question"] = game.QUESTION_HARD_MAX - 1
+    st = game.through(st)
+    for f in (lambda: game.through(st), lambda: game.correct(st, 0, 0), lambda: game.wrong(st, 0, 0)):
+        with pytest.raises(game.RuleError):
+            f()

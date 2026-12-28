@@ -17,6 +17,7 @@ WIN_SCORE = 200
 PLAYERS_PER_SEAT = 2
 NAME_WIDTH = 12  # 全角6文字（半角は1、全角は2として数える）
 TARGET_MIN, TARGET_MAX = 2, 99999
+QUESTION_HARD_MAX = 999  # 「規定問題数で終了しない」でも、これ以上は進めない（記録が際限なく増えないように）
 
 
 class RuleError(ValueError):
@@ -111,9 +112,15 @@ def result(state):
     return None
 
 
-def _check_playable(state, team, seat):
+def _check_question(state):
     if result(state) is not None:
         raise RuleError("試合は終了しています")
+    if state["question"] >= QUESTION_HARD_MAX:
+        raise RuleError(f"問題数の上限（{QUESTION_HARD_MAX}問）に達しています")
+
+
+def _check_playable(state, team, seat):
+    _check_question(state)
     if team not in (0, 1) or not 0 <= seat < SEATS:
         raise RuleError("チームまたは枠の指定が不正です")
     if is_vacant(state["teams"][team]["seats"][seat]):
@@ -146,8 +153,7 @@ def wrong(state, team, seat):
 
 
 def through(state):
-    if result(state) is not None:
-        raise RuleError("試合は終了しています")
+    _check_question(state)
     st = copy.deepcopy(state)
     st["question"] += 1
     st["log"].append({"q": st["question"], "kind": "through"})
@@ -176,7 +182,10 @@ def check_emblem(url):
         return ""
     if len(url) > EMBLEM_MAX:
         raise RuleError(f"エンブレムの URL は{EMBLEM_MAX}文字までにしてください")
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # https://[ のように、ホスト名の括弧が閉じていないなど
+        raise RuleError("エンブレムの URL の形が正しくありません（https:// で始まる画像の URL にしてください）")
     if parts.scheme.lower() != "https" or not parts.netloc or any(c.isspace() for c in url):
         raise RuleError("エンブレムの URL は https:// で始まる画像の URL にしてください")
     return url
