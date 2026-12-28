@@ -1047,3 +1047,65 @@ def test_view_cache_404_and_headers(client):
 def test_viewer_guide_can_be_dismissed(client):
     js = client.get("/static/board.js").text
     assert "guideDismissed" in js and "押すと閉じます" in js and "次の部屋の案内を表示" in js  # 閉じた後に出し直すボタン
+
+
+# ===== 参加者名の候補（マスタ） =====
+def test_members_import_skips_header_duplicates_and_bad_rows(client):
+    csv = "﻿チーム名,参加者名\r\nチーム甲,鈴木\r\nチーム甲,鈴木\r\nチーム甲,佐藤\r\nチーム乙,高橋\r\n,誰か\r\nチーム甲,\r\nチーム甲,とても長すぎる名\r\nチーム甲,伊藤,余分\r\n\r\n"
+    r = client.post("/admin/api/members", json={"csv": csv})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["imported"] == 3 and d["skipped"] == 4 and d["total"] == 3
+    assert {t["team"]: t["count"] for t in d["teams"]} == {"チーム甲": 2, "チーム乙": 1}
+    # 見出しなしでも読める。取り込みは全件の置き換え
+    d = client.post("/admin/api/members", json={"csv": "チーム丙,山田\n"}).json()
+    assert d["total"] == 1 and d["teams"] == [{"team": "チーム丙", "count": 1}]
+
+
+def test_members_csv_roundtrip(client):
+    client.post("/admin/api/members", json={"csv": "チーム甲,鈴木\nチーム甲,\"渡辺,中村\"\nチーム乙,高橋\n"})
+    r = client.get("/admin/api/members.csv")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    text = r.content.decode("utf-8")
+    assert text.startswith("﻿チーム名,参加者名\r\n")
+    assert client.post("/admin/api/members", json={"csv": text}).json()["imported"] == 3
+
+
+def test_members_candidates_exact_team_match(client):
+    client.post("/admin/api/members", json={"csv": "チーム甲,鈴木\nチーム甲,佐藤\nチーム甲2,別人\n"})
+    assert client.get("/input/t1/api/members").json() == {"teams": [[], []]}
+    post(client, type="rename", names=["チーム甲", "チーム"])
+    assert client.get("/input/t1/api/members").json() == {"teams": [["佐藤", "鈴木"], []]}
+
+
+def test_roster_save_adds_new_names_to_master(client):
+    client.post("/admin/api/members", json={"csv": "チーム甲,鈴木\n"})
+    post(client, type="rename", names=["チーム甲", "チーム乙"])
+    players = [["鈴木", "新人"], ["", ""], ["新人", ""], ["", ""], ["", ""]]
+    assert post(client, type="roster", team=0, players=players).status_code == 200
+    post(client, type="roster", team=1, players=[["高橋", ""]] + [["", ""]] * 4)
+    assert client.get("/input/t1/api/members").json() == {"teams": [["新人", "鈴木"], ["高橋"]]}
+    # 保存に失敗したときは加えない
+    assert post(client, type="roster", team=0, players=[["とても長すぎる名", ""]] + [["", ""]] * 4).status_code == 409
+    assert client.get("/admin/api/members").json()["total"] == 3
+
+
+def test_members_limit(client, app_module, monkeypatch):
+    monkeypatch.setattr(app_module, "MEMBERS_MAX", 2)
+    assert client.post("/admin/api/members", json={"csv": "A,a\nA,b\nA,c\n"}).status_code == 409
+    client.post("/admin/api/members", json={"csv": "A,a\n"})
+    post(client, type="rename", names=["A", "B"])
+    post(client, type="roster", team=0, players=[["b", "c"]] + [["", ""]] * 4)
+    assert client.get("/admin/api/members").json()["total"] == 2
+    assert client.post("/admin/api/members", json={"csv": "A," + "x" * 300000}).status_code == 413
+
+
+def test_members_auth(app_module):
+    c = TestClient(app_module.app)
+    assert c.get("/admin/api/members").status_code == 401
+    assert c.get("/admin/api/members.csv").status_code == 401
+    assert c.post("/admin/api/members", json={"csv": "A,a"}).status_code == 401
+    admin_login(c)
+    create(c, "t2", "pass-t2")
+    c2 = TestClient(app_module.app)
+    assert c2.get("/input/t2/api/members").status_code == 401

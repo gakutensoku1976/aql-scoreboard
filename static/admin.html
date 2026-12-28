@@ -56,6 +56,18 @@
     </table>
     <p class="note">同じ部屋で順に行う試合を、会場の表示端末で1つの URL のまま見せるためのものです。出題者が各試合の入力画面の「閲覧用URL」でこの ID を選んで「この試合を表示する」を押すと、その試合に切り替わります（後から押した試合が表示されます）。入力画面から割り当てられるのは管理者画面で作った試合だけです（出題者の入口で作った試合は、ここの「割り当て直す」でだけ向けられます）。誤って切り替えられたときは「割り当て直す」で戻せます。「履歴」で、いつ・どの試合に・誰の操作で（入力画面／管理者／試合の削除）向けられたかと接続元の IP を確かめられます。試合IDと同じ名前は使えません。削除すると、その URL は「見つかりません」になります（試合は消えません）。</p>
   </form>
+  <form class="card" id="memform">
+    <h2>参加者名の候補（マスタ）</h2>
+    <p class="codestate" id="memstate"></p>
+    <div class="line">
+      <input id="memfile" type="file" accept=".csv,text/csv">
+      <button class="btn2" type="submit">取り込む（全件置き換え）</button>
+      <a class="btn2 sub" id="memdl" href="#" download>CSV をダウンロード</a>
+    </div>
+    <p class="msg" id="memmsg" role="status"></p>
+    <table class="games"><thead><tr><th>チーム名</th><th>人数</th></tr></thead><tbody id="memlist"></tbody></table>
+    <p class="note">入力画面の参加者名の欄に、チーム名が完全に一致するチームの名前を候補として出します。CSV は UTF-8 で「チーム名,参加者名」の2列（1行目の見出しは省略可）。取り込むと今のマスタはすべて置き換わります（置き換える前に「CSV をダウンロード」で控えを取ってください）。入力画面で候補にない名前を入れて参加者名を保存すると、その名前もマスタに加わります。参加者名は全角6文字・半角12文字まで、全体で5000件までです。</p>
+  </form>
   <section class="card">
     <div class="listhead"><h2>試合の一覧</h2>
       <label class="theme">並び順 <select id="sort"><option value="created">作成順</option><option value="stale">最終得点入力が古い順</option></select></label>
@@ -272,6 +284,31 @@
       sayView(`閲覧用ID「${id}」を削除しました`, true);
     } catch (err) { sayView(err.message); }
   });
+
+  // 参加者名の候補（マスタ）
+  const memApi = base + "/api/members";
+  document.getElementById("memdl").href = memApi + ".csv";
+  const sayMem = (text, ok) => { const m = document.getElementById("memmsg"); m.textContent = text; m.classList.toggle("ok", !!ok); };
+  function renderMembers(d) {
+    document.getElementById("memstate").textContent = `登録 ${d.total} 件（${d.teams.length} チーム）`;
+    document.getElementById("memlist").innerHTML = d.teams.length
+      ? d.teams.map((t) => `<tr><td>${esc(t.team)}</td><td class="num">${t.count}</td></tr>`).join("")
+      : '<tr><td colspan="2">まだありません</td></tr>';
+  }
+  async function refreshMembers() { try { renderMembers(await call("GET", memApi)); } catch (err) { sayMem(err.message); } }
+  refreshMembers();
+  document.getElementById("memform").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = document.getElementById("memfile").files[0];
+    if (!f) { sayMem("CSV ファイルを選んでください"); return; }
+    if (!confirm(`「${f.name}」で参加者名の候補をすべて置き換えますか？`)) return;
+    try {
+      const d = await call("POST", memApi, { csv: await f.text() });
+      renderMembers(d);
+      sayMem(`${d.imported} 件を取り込みました` + (d.skipped ? `（${d.skipped} 行は空欄・長すぎる名前などのため飛ばしました）` : ""), true);
+      document.getElementById("memfile").value = "";
+    } catch (err) { sayMem(err.message); }
+  };
 
   document.getElementById("logout").onclick = async () => {
     await fetch(base + "/logout", { method: "POST" }).catch(() => {});

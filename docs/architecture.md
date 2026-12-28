@@ -151,6 +151,7 @@ flowchart LR
 | GET | `/input/<ID>/api/state` | 入力 | 入力用の状態（すべての項目） |
 | POST | `/input/<ID>/api/action` | 入力 | 操作（下の表）。応答は操作後の入力用の状態 |
 | GET | `/input/<ID>/api/export` | 入力 | 試合記録（JSON ファイル） |
+| GET | `/input/<ID>/api/members` | 入力 | 参加者名の候補（`{"teams": [[左], [右]]}`。今のチーム名と完全一致するマスタの名前） |
 | GET | `/input/<ID>/api/views` | 入力 | 閲覧用IDの一覧と、それぞれがいま表示している試合。`can_assign`（この試合から割り当てられるか＝管理者が作った試合か） |
 | POST | `/admin/login`・`/logout` | 管理者パスワード | ログイン・ログアウト |
 | GET・POST | `/admin/api/games` | 管理者 | 一覧・作成 |
@@ -158,6 +159,8 @@ flowchart LR
 | GET・POST | `/admin/api/views` | 管理者 | 閲覧用IDの一覧・作成 |
 | PUT | `/admin/api/views/<ID>` | 管理者 | 割り当て直す（`{"game_id": "…"}`、`null` で未割り当て。出題者が作った試合にも向けられる） |
 | DELETE | `/admin/api/views/<ID>` | 管理者 | 閲覧用IDの削除（その閲覧用IDの履歴も消す。試合は消さない） |
+| GET・POST | `/admin/api/members` | 管理者 | 参加者名の候補のチームごとの件数・CSV の取り込み（`{"csv": "…"}`、全件置き換え。256KB まで） |
+| GET | `/admin/api/members.csv` | 管理者 | 参加者名の候補を CSV（UTF-8 BOM、チーム名,参加者名）でダウンロード |
 | GET・PUT・DELETE | `/admin/api/create-code` | 管理者 | 作成用の合言葉の状態・設定・解除 |
 
 エラーは `{"detail": "…"}`。主な状態コード: 401（ログインが要る・パスワード違い）、404（試合がない）、409（ルール上できない操作・入力の誤り）、429（失敗が続いて一時停止中）、503（照合が混み合っている）、403（作成を受け付けていない）。
@@ -220,6 +223,10 @@ erDiagram
         TEXT ip "接続元 IP"
         TEXT at "日時"
     }
+    members {
+        TEXT team PK "チーム名（試合のチーム名と完全一致で引く）"
+        TEXT name PK "参加者名"
+    }
     meta {
         TEXT key PK "secret（署名鍵）・create_code（合言葉）"
         TEXT value "値（合言葉はハッシュと設定日時の JSON）"
@@ -233,6 +240,7 @@ erDiagram
 - `settings` は `states` と別に持つので、取り消し・リセットの影響を受けない。
 - `aliases` は管理者が作成・削除し、入力画面の `view` 操作（管理者が作った試合だけ）か管理者画面で `game_id` を書き換える（後勝ち）。試合を削除すると、その試合を指す行は `game_id` を NULL に戻す（閲覧用IDは残る）。試合を作るときも、同じIDを指したまま残った行があれば NULL に戻す。
 - `alias_log` は割り当てのたびに1行足し、閲覧用IDごとに新しい100件だけ残す。閲覧用IDを削除すると、その履歴も消す。
+- `members` は参加者名の候補（マスタ）。管理者画面の CSV（チーム名,参加者名）で全件を置き換える。入力画面で `roster` を保存すると、そのチームの名前を加える（既にあれば何もしない。全体で5000件まで）。
 - 入力の操作（`/input/<ID>/api/action`）は、ロックを取った後で試合がまだあるかを確かめ直す（ロック待ちの間に削除された試合に書き込まない）。
 - `last_input_at` は `games` に持つので、リセット・取り消しでは戻らない（削除の判断に使う）。
 - `legacy_states`・`legacy_settings` は1試合版の DB を移行したときの名残で、アプリは読まない。

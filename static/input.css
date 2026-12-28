@@ -13,7 +13,7 @@
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ng); color: #fff; padding: 10px 16px; border-radius: var(--radius-s); font-weight: 600; display: none; max-width: calc(100% - 32px); }
 .toast.show { display: block; }
 @media (max-width: 420px) { .seat .pt { font-size: 26px; } .jb { flex-direction: column; } }
-.roster { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
+.roster { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; position: relative; }
 .roster summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
 .roster .rt { margin-top: 10px; }
 .roster h3 { font-size: 14px; margin: 8px 0 6px; }
@@ -27,6 +27,10 @@
 .roster .vac:has(input:disabled) { color: var(--muted); cursor: default; }
 .roster .note { display: block; margin: 0 0 6px; font-size: 12px; color: var(--muted); }
 .roster button { min-height: 40px; padding: 0 16px; border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-size: 15px; font-weight: 600; cursor: pointer; }
+/* 参加者名の候補（名前欄の下に出す一覧） */
+.roster .cand { position: absolute; z-index: 20; max-height: 260px; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-xs); box-shadow: 0 6px 18px rgba(0,0,0,.18); padding: 4px 0; }
+.roster .cand .opt { padding: 9px 14px; font-size: 15px; cursor: pointer; white-space: nowrap; }
+.roster .cand .opt:hover, .roster .cand .opt.on { background: var(--bg); }
 .display { margin: 16px 0 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
 .display legend { font-weight: 600; padding: 0 4px; }
 .display label { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; font-size: 15px; cursor: pointer; }

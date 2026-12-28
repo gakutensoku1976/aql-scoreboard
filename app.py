@@ -6,7 +6,7 @@ URL（本番では先頭に /score が付く）
   /input        出題者の入口（既存の試合の入力画面へ移る／作成用の合言葉で新しい試合を作る）
   /input/<ID>   入力画面（試合ごとのパスワードでログイン）
   /manual       マニュアル（出題者の入口・入力画面からリンク）
-  /admin        管理者画面（試合の作成・一覧・削除。ADMIN_PASSWORD でログイン）
+  /admin        管理者画面（試合の作成・一覧・削除、閲覧用ID、参加者名の候補の CSV。ADMIN_PASSWORD でログイン）
 
 環境変数
   ADMIN_PASSWORD 管理者パスワード（未設定なら管理者画面は使えない）
@@ -25,6 +25,8 @@ import ipaddress
 import json
 import os
 import re
+import csv
+import io
 import secrets
 import sqlite3
 import threading
@@ -88,6 +90,8 @@ def _conn():
             conn.execute("CREATE TABLE IF NOT EXISTS alias_log (id INTEGER PRIMARY KEY AUTOINCREMENT, alias TEXT NOT NULL,"
                          " prev_game TEXT, game_id TEXT, by TEXT NOT NULL, ip TEXT, at TEXT NOT NULL)")
             conn.execute("CREATE INDEX IF NOT EXISTS alias_log_alias ON alias_log (alias, id)")
+            # 参加者名の候補（マスタ）。チーム名は試合のチーム名と完全一致で引く
+            conn.execute("CREATE TABLE IF NOT EXISTS members (team TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (team, name))")
             # 誰が作った試合か（admin=管理者画面、input=出題者の入口で合言葉を使って作成）
             if "created_by" not in [r[1] for r in conn.execute("PRAGMA table_info(games)")]:
                 conn.execute("ALTER TABLE games ADD COLUMN created_by TEXT NOT NULL DEFAULT 'admin'")
@@ -374,6 +378,79 @@ def resolve_view(vid):
     if row is None:
         return None, False
     return row[0], True
+
+
+# ===== 参加者名の候補（マスタ） =====
+# 管理者画面の CSV（チーム名,参加者名）で全件を置き換える。入力画面で参加者名を保存すると、その名前も加わる
+MEMBERS_MAX = 5000      # マスタ全体の件数の上限（入力画面からの追加が無制限に増えないように）
+MEMBERS_CSV_MAX = 256 * 1024
+TEAM_NAME_MAX = 40
+
+
+def member_ok(team, name):
+    return bool(team) and bool(name) and len(team) <= TEAM_NAME_MAX and game.name_width(name) <= game.NAME_WIDTH
+
+
+def member_names(team):
+    with _conn() as conn:
+        return [r[0] for r in conn.execute("SELECT name FROM members WHERE team = ? ORDER BY name", (team,))]
+
+
+def add_members(team, names):
+    """入力画面で保存された名前をマスタに加える（既にあれば何もしない。上限に達したら加えない）。"""
+    team = str(team or "").strip()
+    names = list(dict.fromkeys(n.strip() for n in names if n and n.strip()))
+    with _conn() as conn:
+        for n in names:
+            if not member_ok(team, n):
+                continue
+            if conn.execute("SELECT COUNT(*) FROM members").fetchone()[0] >= MEMBERS_MAX:
+                break
+            conn.execute("INSERT OR IGNORE INTO members (team, name) VALUES (?, ?)", (team, n))
+
+
+def parse_members_csv(text):
+    """CSV（チーム名,参加者名）を読み、(取り込む行, 飛ばした行数) を返す。1行目の見出しは飛ばす（数えない）。"""
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    rows, seen, skipped = [], set(), 0
+    for i, rec in enumerate(csv.reader(io.StringIO(text))):
+        if not rec or all(not c.strip() for c in rec):
+            continue
+        team, name = (rec + ["", ""])[0].strip(), (rec + ["", ""])[1].strip()
+        if i == 0 and (team, name) == ("チーム名", "参加者名"):
+            continue
+        if not member_ok(team, name) or len(rec) > 2 and any(c.strip() for c in rec[2:]):
+            skipped += 1
+            continue
+        if (team, name) not in seen:
+            seen.add((team, name))
+            rows.append((team, name))
+    if len(rows) > MEMBERS_MAX:
+        raise game.RuleError(f"件数が多すぎます（{MEMBERS_MAX}件まで）")
+    return rows, skipped
+
+
+def replace_members(rows):
+    with _conn() as conn:
+        conn.execute("DELETE FROM members")
+        conn.executemany("INSERT INTO members (team, name) VALUES (?, ?)", rows)
+
+
+def members_summary():
+    with _conn() as conn:
+        teams = [{"team": t, "count": c} for t, c in
+                 conn.execute("SELECT team, COUNT(*) FROM members GROUP BY team ORDER BY team")]
+    return {"teams": teams, "total": sum(t["count"] for t in teams), "max": MEMBERS_MAX}
+
+
+def members_csv():
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(["チーム名", "参加者名"])
+    with _conn() as conn:
+        w.writerows(conn.execute("SELECT team, name FROM members ORDER BY team, name"))
+    return "\ufeff" + buf.getvalue()
 
 
 # ===== 作成用の合言葉（出題者が /input で試合を作るため） =====
@@ -805,6 +882,36 @@ def admin_delete_view(view_id: str):
     return {"views": list_aliases(ADMIN_VIEW_HISTORY)}
 
 
+class MembersUpload(BaseModel):
+    csv: str = ""
+
+
+@app.get("/admin/api/members", dependencies=[Depends(require_admin)])
+def admin_members():
+    return members_summary()
+
+
+@app.get("/admin/api/members.csv", dependencies=[Depends(require_admin)])
+def admin_members_csv():
+    name = f"members-{now_jst():%Y%m%d-%H%M%S}.csv"
+    return Response(content=members_csv().encode("utf-8"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.post("/admin/api/members", dependencies=[Depends(require_admin)])
+def admin_upload_members(body: MembersUpload):
+    """CSV（チーム名,参加者名）でマスタを全件置き換える。"""
+    if len(body.csv.encode("utf-8")) > MEMBERS_CSV_MAX:
+        raise HTTPException(status_code=413, detail="CSV が大きすぎます（256KB まで）")
+    try:
+        rows, skipped = parse_members_csv(body.csv)
+    except game.RuleError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    with _lock:
+        replace_members(rows)
+    return {**members_summary(), "imported": len(rows), "skipped": skipped}
+
+
 class CreateCode(BaseModel):
     code: str = ""
 
@@ -922,6 +1029,13 @@ def get_views(gid: str = Depends(require_input)):
             "views": [{"id": v["id"], "game_id": v["game_id"], "updated_at": v["updated_at"]} for v in list_aliases(titles=False)]}
 
 
+@app.get("/input/{game_id}/api/members")
+def get_members(gid: str = Depends(require_input)):
+    """参加者名の候補（左右のチーム名と完全一致するマスタの名前）。"""
+    state, _ = load(gid)
+    return {"teams": [member_names(t["name"]) for t in state["teams"]]}
+
+
 def touch_input(gid, state):
     """得点の入力（○・×・スルー）の時刻を試合に記録する。"""
     with _conn() as conn:
@@ -962,7 +1076,9 @@ def act(a: Action, request: Request, gid: str = Depends(require_input)):
             elif a.type == "question_limit":
                 push(gid, game.set_question_limit(state, a.no_question_limit))
             elif a.type == "roster":
-                push(gid, game.set_roster(state, a.team, a.players, a.vacant))
+                new = game.set_roster(state, a.team, a.players, a.vacant)
+                push(gid, new)
+                add_members(new["teams"][a.team]["name"], [n for seat in game.roster(new["teams"][a.team]) for n in seat])
             elif a.type == "display":
                 display, _ = load_display(gid)
                 for key in DEFAULT_DISPLAY:

@@ -36,6 +36,7 @@
     <summary><span class="ftitle">参加者名を編集</span><span class="fstate" id="fs-roster"></span></summary>
     <div class="rt" data-t="0"></div>
     <div class="rt" data-t="1"></div>
+    <div class="cand" id="cand" role="listbox" hidden></div>
   </details>
   <details class="fold" id="fold-names">
   <summary><span class="ftitle">試合名・チーム名</span><span class="fstate" id="fs-names"></span></summary>
@@ -170,7 +171,7 @@
         (locked ? `<span class="note">空席は試合開始前（リセット直後）にだけ変更できます</span>` : "") +
         s.teams[t].seats.map((seat, i) =>
         `<div class="row"><b>${i + 1}</b>` + [0, 1].map((k) =>
-          `<input data-s="${i}" data-k="${k}" maxlength="12" placeholder="${k + 1}人目" value="${Board.esc((seat.players || [])[k] || "")}"${seat.vacant ? " disabled" : ""}>`).join("") +
+          `<input data-s="${i}" data-k="${k}" maxlength="12" autocomplete="off" placeholder="${k + 1}人目" value="${Board.esc((seat.players || [])[k] || "")}"${seat.vacant ? " disabled" : ""}>`).join("") +
         `<label class="vac"><input type="checkbox" data-vacant="${i}"${seat.vacant ? " checked" : ""} ${locked}> 空席</label>` +
         `</div>`).join("") + `<button data-save="${t}">${Board.esc(s.teams[t].name)} の参加者名を保存</button>`;
     }
@@ -189,6 +190,7 @@
     if (!e.target.matches("input[data-k]")) return;
     e.target.classList.toggle("over", width(e.target.value.trim()) > 12);
     dirty[+e.target.closest(".rt").dataset.t] = true;
+    openCand(e.target, true);
   });
   document.getElementById("roster").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-save]");
@@ -199,13 +201,83 @@
     const vacant = [0, 1, 2, 3, 4].map((i) => document.querySelector(`.rt[data-t="${t}"] input[data-vacant="${i}"]`).checked);
     b.blur();
     dirty[t] = false;
-    send({ type: "roster", team: t, players, vacant }).then((ok) => { if (!ok) dirty[t] = true; });
+    send({ type: "roster", team: t, players, vacant }).then((ok) => { if (ok) loadMembers(); else dirty[t] = true; });
   });
+  // 参加者名の候補（チーム名と完全一致するマスタの名前）。名前欄の下に独自の一覧を出す。
+  // 欄に入ったときは、入力済みの欄でも全候補を出す（選ぶと上書き）。文字を打つと、その文字を含む名前に絞る。
+  // 同じチームのほかの欄に入っている名前は候補から外す
+  let memberKey = null;
+  const memberLists = [[], []];
+  const cand = document.getElementById("cand");
+  let candFor = null, candIdx = -1;
+  function closeCand() { cand.hidden = true; candFor = null; candIdx = -1; }
+  function openCand(el, filter) {
+    const t = +el.closest(".rt").dataset.t;
+    const used = new Set([...document.querySelectorAll(`.rt[data-t="${t}"] input[data-k]`)]
+      .filter((x) => x !== el).map((x) => x.value.trim()).filter(Boolean));
+    const q = filter ? el.value.trim() : "";
+    const names = memberLists[t].filter((n) => !used.has(n) && n !== el.value.trim() && (!q || n.includes(q)));
+    if (!names.length) { closeCand(); return; }
+    cand.innerHTML = names.map((n) => `<div class="opt" role="option" data-name="${Board.esc(n)}">${Board.esc(n)}</div>`).join("");
+    candFor = el; candIdx = -1;
+    const box = document.getElementById("roster").getBoundingClientRect(), r = el.getBoundingClientRect();
+    cand.style.left = `${r.left - box.left}px`;
+    cand.style.top = `${r.bottom - box.top + 2}px`;
+    cand.style.minWidth = `${r.width}px`;
+    cand.hidden = false;
+  }
+  function pickCand(name) {
+    const el = candFor;
+    if (!el) return;
+    el.value = name;
+    el.classList.toggle("over", width(name) > 12);
+    dirty[+el.closest(".rt").dataset.t] = true;
+    closeCand();
+  }
+  document.getElementById("roster").addEventListener("focusin", (e) => {
+    if (e.target.matches("input[data-k]")) openCand(e.target, false);
+  });
+  document.getElementById("roster").addEventListener("pointerdown", (e) => {
+    if (e.target.matches("input[data-k]") && candFor !== e.target) openCand(e.target, false); // 欄の再タップでも出す
+  });
+  document.getElementById("roster").addEventListener("focusout", (e) => {
+    if (e.target === candFor) setTimeout(() => { if (document.activeElement !== candFor) closeCand(); }, 0);
+  });
+  // 候補を押しても欄から焦点を外さない（pointerdown で決める）
+  cand.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const o = e.target.closest(".opt");
+    if (o) pickCand(o.dataset.name);
+  });
+  document.getElementById("roster").addEventListener("keydown", (e) => {
+    if (!candFor || e.target !== candFor || cand.hidden) return;
+    const opts = [...cand.querySelectorAll(".opt")];
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      candIdx = (candIdx + (e.key === "ArrowDown" ? 1 : -1) + opts.length) % opts.length;
+      opts.forEach((o, i) => o.classList.toggle("on", i === candIdx));
+      opts[candIdx].scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && candIdx >= 0) {
+      e.preventDefault(); pickCand(opts[candIdx].dataset.name);
+    } else if (e.key === "Escape") {
+      closeCand();
+    }
+  });
+  async function loadMembers() {
+    try {
+      const r = await fetch(base + "/api/members", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      d.teams.forEach((names, t) => { memberLists[t] = names; });
+    } catch (e) { /* 候補が取れなくても手入力はできる */ }
+  }
 
   const show = (s) => {
     current = s;
     Board.render(root, s, controls);
     fillRoster(s);
+    const key = JSON.stringify(s.teams.map((t) => t.name));
+    if (key !== memberKey) { memberKey = key; loadMembers(); } // 起動時とチーム名の変更時に候補を取り直す
     document.getElementById("through").disabled = !!s.result;
     for (const key of ["show_question", "show_log"]) document.getElementById(key).checked = s.display[key];
     root.querySelector(".qcount").classList.toggle("off", !s.display.show_question);

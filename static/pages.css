@@ -7,6 +7,7 @@
 .card button, .btn2 { min-height: 44px; padding: 0 18px; font: inherit; font-weight: 700; border-radius: var(--radius-s); border: 1px solid var(--ink); background: var(--ink); color: var(--bg); cursor: pointer; white-space: nowrap; }
 .btn2.sub { background: var(--panel); color: var(--ink); border-color: var(--line); font-weight: 600; }
 .btn2.danger { background: var(--panel); color: var(--ng); border-color: var(--ng); font-weight: 600; }
+a.btn2 { display: inline-flex; align-items: center; text-decoration: none; }
 .card .note, .note { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
 .msg { color: var(--ng); font-size: 14px; margin: 8px 0 0; min-height: 1.2em; }
 .msg.ok { color: var(--ok); }
