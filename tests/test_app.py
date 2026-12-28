@@ -785,14 +785,13 @@ def test_requirements_txt_matches_lock():
     assert {"fastapi", "starlette", "uvicorn", "opentelemetry-api"} <= req.keys()
 
 
-def test_jleague_theme_selectable_and_fonts_served(client):
-    for path in ("/t1", "/input/t1", "/admin"):
-        assert '<option value="jleague">J.League</option>' in client.get(path).text, path
+def test_removed_theme_is_gone(client):
+    for path in ("/t1", "/input/t1", "/admin", "/manual"):
+        text = client.get(path).text
+        assert "jleague" not in text and "J.League" not in text, path
     css = client.get("/static/board.css").text
-    assert ':root[data-theme="jleague"]' in css and ':not([data-theme="jleague"])' in css
-    for f in ("inter-latin-wght-normal.woff2", "inter-latin-wght-italic.woff2", "LICENSE.txt"):
-        assert client.get(f"/static/vendor/inter/{f}").status_code == 200, f
-    assert "Noto+Sans+JP" in client.get("/t1").text
+    assert "jleague" not in css and "--jl-" not in css and "JL Inter" not in css
+    assert client.get("/static/vendor/inter/inter-latin-wght-normal.woff2").status_code == 404
 
 
 def test_win_banner_uses_winning_team_color(client):

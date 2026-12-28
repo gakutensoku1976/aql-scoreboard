@@ -210,6 +210,12 @@ const Board = (() => {
   function bindTheme(select) {
     let saved = null;
     try { saved = localStorage.getItem(THEME_KEY); } catch {}
+    if (saved && ![...select.options].some((o) => o.value === saved)) {
+      // なくなった表示モードが保存されている端末は、未設定に戻す
+      saved = null;
+      delete document.documentElement.dataset.theme;
+      try { localStorage.removeItem(THEME_KEY); } catch {}
+    }
     select.value = saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     select.onchange = () => {
       document.documentElement.dataset.theme = select.value;
